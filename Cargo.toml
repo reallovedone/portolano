@@ -55,7 +55,7 @@ zeroize = "1.9.1"
 
 # Shared folders: signed share files (Ed25519) and their base64 text forms
 ed25519-dalek = "3"
-base64 = "0.22"
+base64 = "0.23"
 # Shared folders: fetching a share file from an https:// address. rustls with the platform
 # certificate verifier (the `rustls` feature of 0.13 includes it), no other default feature.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
