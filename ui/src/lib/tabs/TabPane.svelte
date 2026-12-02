@@ -5,6 +5,7 @@
   import { getApp } from "../state/app";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
+  import ButtonRow from "../ui/ButtonRow.svelte";
   import ChartBackdrop from "../ui/ChartBackdrop.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -58,7 +59,7 @@
                 <div class="detail">
                   <Banner variant="danger" role="note">{tab.error?.message}</Banner>
                   <p class="code">{t("tabs.errorCode", { code: tab.error?.code ?? "" })}</p>
-                  <div class="buttons">
+                  <ButtonRow align="center" wrap style="margin-top: var(--space-1)">
                     {#if locked}
                       <Button variant="primary" onclick={() => tabs.unlockAndRetry(tab.id)}>
                         {#snippet icon()}<Icon name="lock-open" />{/snippet}
@@ -76,7 +77,7 @@
                     <Button variant="plain" onclick={() => tabs.close(tab.id)}>
                       {t("tabs.close")}
                     </Button>
-                  </div>
+                  </ButtonRow>
                 </div>
               {/snippet}
             </EmptyState>
@@ -143,13 +144,5 @@
     color: var(--text-tertiary);
     font-family: var(--font-mono);
     font-size: var(--font-size-xs);
-  }
-
-  .buttons {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: var(--space-2);
-    margin-top: var(--space-1);
   }
 </style>

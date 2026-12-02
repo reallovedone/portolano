@@ -4,6 +4,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import TreeSelect, { type TreeSelectOption } from "../ui/TreeSelect.svelte";
   import { folderOptions, moveTargets, type RemoteMap } from "./model";
 
@@ -59,7 +60,7 @@
 </script>
 
 <Dialog title={t("tree.moveDialogTitle", { name: node.name })} onclose={oncancel} size="sm">
-  <form id="{formId}-form" class="form" onsubmit={submit}>
+  <Form id="{formId}-form" onsubmit={submit}>
     <TreeSelect
       label={t("editor.parent")}
       hint={t("tree.moveInvalid")}
@@ -70,7 +71,7 @@
     {#if error}
       <Banner variant="danger">{error}</Banner>
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={oncancel}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{formId}-form" disabled={busy}>
@@ -78,11 +79,3 @@
     </Button>
   {/snippet}
 </Dialog>
-
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-</style>

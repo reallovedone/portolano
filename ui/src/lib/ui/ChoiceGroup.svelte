@@ -1,11 +1,12 @@
 <!-- A radio group drawn as cards or round swatches. Every option is a real radio input (hidden,
      but it keeps the focus and the arrow keys), so the group is announced as a radio group, the
      arrow keys move and select, and the label of the card is the accessible name. The preview
-     of each option is decorative (`aria-hidden`). Used by the Settings window. -->
+     of each option is decorative (`aria-hidden`). Used by the Settings window and the icon and
+     colour pickers of the editors. -->
 <script lang="ts" generics="T extends string">
   import type { Snippet } from "svelte";
 
-  import Icon from "../ui/Icon.svelte";
+  import Icon from "./Icon.svelte";
 
   let {
     label,
@@ -24,8 +25,9 @@
     onselect: (value: T) => void;
     /** Draws the picture of one option; `selected` is true for the chosen one. */
     preview: Snippet<[T, boolean]>;
-    /** `card`: a framed card with the picture above the name. `swatch`: a round picture. */
-    variant?: "card" | "swatch";
+    /** `card`: a framed card with the picture above the name. `swatch`: a round picture.
+     *  `tile`: a small square cell in a scrollable grid (use with `captions={false}`). */
+    variant?: "card" | "swatch" | "tile";
     /** Fixed number of columns; by default as many as fit. */
     columns?: number;
     /** false hides the names under the pictures (they stay the accessible names and tooltips). */
@@ -76,6 +78,16 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3);
+  }
+  .tile {
+    grid-template-columns: repeat(auto-fill, minmax(var(--control-h-large), 1fr));
+    gap: var(--space-1);
+    max-height: calc(var(--control-h-large) * 4 + var(--space-1) * 3);
+    padding: var(--space-1);
+    overflow-y: auto;
+    background: var(--surface-field);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
   }
 
   /* The input covers the whole label: it is the click target and the focus target. */
@@ -138,6 +150,28 @@
     background: var(--accent);
     color: var(--text-on-accent);
     border-radius: var(--radius-full);
+  }
+
+  .tile .choice {
+    align-items: center;
+    justify-content: center;
+    height: var(--control-h-large);
+    border: var(--focus-ring-width) solid transparent;
+    border-radius: var(--radius-control);
+  }
+  .tile .choice:hover {
+    background: var(--surface-hover);
+  }
+  .tile .choice.selected {
+    background: var(--accent-subtle);
+    border-color: var(--accent);
+  }
+  .tile .choice:has(input:focus-visible) {
+    outline: var(--focus-ring-width) solid var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
+  }
+  .tile .picture {
+    display: inline-flex;
   }
 
   .swatch .choice {

@@ -66,7 +66,6 @@
     children,
     footer,
     hero,
-    width,
     size = "md",
   }: {
     title: string;
@@ -75,8 +74,6 @@
     footer?: Snippet;
     /** Decorative full-bleed strip between the title row and the body (never holds controls). */
     hero?: Snippet;
-    /** Explicit width in pixels; overrides `size`. */
-    width?: number;
     /** Preset width from the --dialog-width-* tokens: sm, md, lg, xl. */
     size?: "sm" | "md" | "lg" | "xl";
   } = $props();
@@ -99,7 +96,9 @@
 
   function focusFirst(): void {
     const preferred = root?.querySelector<HTMLElement>("[data-autofocus]");
-    (preferred ?? focusables()[0] ?? root)?.focus();
+    const items = focusables();
+    // Without a marked control, start on the first one of the body or footer, never on the X.
+    (preferred ?? items.find((el) => !el.closest("header")) ?? items[0] ?? root)?.focus();
   }
 
   onMount(() => {
@@ -154,7 +153,6 @@
     aria-modal="true"
     aria-labelledby={titleId}
     tabindex="-1"
-    style:width={width !== undefined ? `min(${width}px, calc(100vw - var(--space-8)))` : undefined}
     {onkeydown}
   >
     <header>

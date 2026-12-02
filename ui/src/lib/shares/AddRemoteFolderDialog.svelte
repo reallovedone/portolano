@@ -9,6 +9,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import Hint from "../ui/Hint.svelte";
   import TextField from "../ui/TextField.svelte";
   import TreeSelect, { type TreeSelectOption } from "../ui/TreeSelect.svelte";
@@ -112,8 +113,8 @@
   }
 </script>
 
-<Dialog title={t("share.addRemoteTitle")} {onclose} width={520}>
-  <form id="{uid}-form" class="form" onsubmit={runPreview} novalidate>
+<Dialog title={t("share.addRemoteTitle")} {onclose} size="md">
+  <Form id="{uid}-form" onsubmit={runPreview} novalidate>
     <Hint>{t("share.addRemoteHint")}</Hint>
     <TextField
       label={t("share.locationLabel")}
@@ -130,7 +131,7 @@
     {#if error}
       <Banner variant="danger">{error}</Banner>
     {/if}
-  </form>
+  </Form>
 
   {#if preview}
     <section class="preview" aria-label={t("share.preview")}>
@@ -188,13 +189,7 @@
   {/snippet}
 </Dialog>
 
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .preview {
+<style>  .preview {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);

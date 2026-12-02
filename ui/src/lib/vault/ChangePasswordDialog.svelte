@@ -4,6 +4,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import TextField from "../ui/TextField.svelte";
   import StrengthHint from "./StrengthHint.svelte";
   import { MIN_MASTER_PASSWORD_LENGTH } from "./strength";
@@ -58,7 +59,7 @@
 </script>
 
 <Dialog title={t("cred.changeTitle")} onclose={cancel} size="sm">
-  <form id="{uid}-form" onsubmit={submit} novalidate>
+  <Form id="{uid}-form" onsubmit={submit} novalidate>
     <Banner variant="warning" role="note">{t("vault.createWarning")}</Banner>
     {#if error}
       <Banner variant="danger">{error}</Banner>
@@ -88,7 +89,7 @@
       autocomplete="new-password"
       bind:value={confirmation}
     />
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={cancel}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{uid}-form" disabled={busy}>
@@ -98,12 +99,6 @@
 </Dialog>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   .stack {
     display: flex;
     flex-direction: column;
