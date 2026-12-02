@@ -7,6 +7,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import SegmentedControl from "../ui/SegmentedControl.svelte";
   import TextArea from "../ui/TextArea.svelte";
   import TextField from "../ui/TextField.svelte";
@@ -107,7 +108,7 @@
 </script>
 
 <Dialog title={editing ? t("cred.editTitle") : t("cred.addTitle")} onclose={cancel}>
-  <form bind:this={form} id="{uid}-form" onsubmit={submit} novalidate autocomplete="off">
+  <Form bind:element={form} id="{uid}-form" onsubmit={submit} novalidate autocomplete="off">
     {#if saveError}
       <Banner variant="danger">{t("cred.saveFailed")}: {saveError}</Banner>
     {/if}
@@ -182,7 +183,7 @@
         bind:value={draft.passphrase}
       />
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={cancel}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{uid}-form" disabled={busy}>
@@ -192,12 +193,6 @@
 </Dialog>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   .load {
     align-self: flex-start;
   }

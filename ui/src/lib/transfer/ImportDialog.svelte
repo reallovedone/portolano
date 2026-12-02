@@ -13,6 +13,7 @@
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
+  import Form from "../ui/Form.svelte";
   import FormSection from "../ui/FormSection.svelte";
   import Hint from "../ui/Hint.svelte";
   import KindIcon from "../ui/KindIcon.svelte";
@@ -117,7 +118,7 @@
 </script>
 
 <Dialog title={t("import.title")} onclose={() => onclose(null)} size="lg">
-  <form id="{uid}-form" class="form" onsubmit={submit} novalidate>
+  <Form id="{uid}-form" onsubmit={submit} novalidate>
     <FormSection title={t("import.file")}>
       <p class="file" title={path}>{baseName(path)}</p>
       <Select
@@ -211,7 +212,7 @@
         </FormSection>
       {/if}
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={() => onclose(null)}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{uid}-form" disabled={!canImport}>
@@ -221,12 +222,6 @@
 </Dialog>
 
 <style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   .file {
     overflow: hidden;
     color: var(--text-secondary);

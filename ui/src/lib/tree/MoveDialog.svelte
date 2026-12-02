@@ -4,6 +4,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import TreeSelect, { type TreeSelectOption } from "../ui/TreeSelect.svelte";
   import { folderOptions, moveTargets, type RemoteMap } from "./model";
 
@@ -11,6 +12,7 @@
     node,
     nodes,
     remote,
+    workRoots,
     onmove,
     oncancel,
   }: {
@@ -18,16 +20,18 @@
     nodes: readonly Node[];
     /** Remote (shared) nodes: they are never offered as a destination. */
     remote?: RemoteMap;
+    /** Roots of the shares the user owns or edits: nothing moves across their border. */
+    workRoots?: ReadonlySet<string>;
     /** Returns an error message to keep the dialog open, or null when done. */
     onmove: (parentId: string | null) => Promise<string | null>;
     oncancel: () => void;
   } = $props();
 
-  const targets = $derived(moveTargets(nodes, node.id, remote));
+  const targets = $derived(moveTargets(nodes, node.id, remote, workRoots));
 
   function initialChoice(): string {
     if (node.parentId !== null) return "";
-    return moveTargets(nodes, node.id, remote)[0]?.id ?? "";
+    return moveTargets(nodes, node.id, remote, workRoots)[0]?.id ?? "";
   }
   let choice = $state(initialChoice());
   let busy = $state(false);
@@ -56,7 +60,7 @@
 </script>
 
 <Dialog title={t("tree.moveDialogTitle", { name: node.name })} onclose={oncancel} size="sm">
-  <form id="{formId}-form" class="form" onsubmit={submit}>
+  <Form id="{formId}-form" onsubmit={submit}>
     <TreeSelect
       label={t("editor.parent")}
       hint={t("tree.moveInvalid")}
@@ -67,7 +71,7 @@
     {#if error}
       <Banner variant="danger">{error}</Banner>
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={oncancel}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{formId}-form" disabled={busy}>
@@ -75,11 +79,3 @@
     </Button>
   {/snippet}
 </Dialog>
-
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-</style>

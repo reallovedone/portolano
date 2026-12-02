@@ -2,8 +2,10 @@
 //! functions only connect them to the application state. The `*_impl` functions hold the logic
 //! and are what the tests call, since a Tauri `State` cannot be built outside the app.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use portolano_core_model::ShareRole;
 use portolano_importers::{ExportFormat, ImportFormat, ImportPreview};
 use tauri::State;
 use uuid::Uuid;
@@ -67,18 +69,32 @@ fn export_document_impl(
     path: &str,
     node_ids: Option<&[Uuid]>,
 ) -> Result<(), AppError> {
-    // The local document only: what a shared folder holds belongs to its owner and is never
-    // written to a file from here. Ids of shared nodes in the selection are ignored.
+    // The local document plus the shared folders this installation owns (they are the owner's
+    // data, with its own credentials). Folders of others, also when editing them, are never
+    // written to a file from here: their ids in the selection are ignored.
     let nodes = with_local_document(state, |doc| {
-        // Ids that belong to a shared folder are ignored; unknown ids still fail.
-        let remote = state.shares.remote_map(doc)?;
+        let merged = state.shares.merged(doc)?;
+        let owned = |link: Uuid| {
+            doc.shares
+                .iter()
+                .any(|l| l.id == link && l.role == ShareRole::Owner)
+        };
+        let foreign: BTreeSet<Uuid> = merged
+            .remote
+            .iter()
+            .filter(|(_, r)| !owned(r.link_id))
+            .map(|(id, _)| *id)
+            .collect();
+        let mut view = merged.document;
+        view.nodes.retain(|n| !foreign.contains(&n.id()));
+        // Unknown ids still fail.
         let selected: Option<Vec<Uuid>> = node_ids.map(|ids| {
             ids.iter()
                 .copied()
-                .filter(|id| !remote.contains_key(id))
+                .filter(|id| !foreign.contains(id))
                 .collect()
         });
-        Ok(portolano_importers::select(doc, selected.as_deref())?)
+        Ok(portolano_importers::select(&view, selected.as_deref())?)
     })?;
     portolano_importers::export(format, Path::new(path), &nodes)?;
     Ok(())
@@ -404,6 +420,21 @@ mod tests {
             assert!(text.contains("mine"), "{text}");
             assert!(
                 !text.contains("web.example.net") && !text.contains("Team"),
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn export_includes_the_folders_this_installation_owns() {
+        let w = crate::shares::testkit::world();
+        let out = w._owner_dir.path().join("out.json");
+        for ids in [None, Some(vec![w.team])] {
+            export_document_impl(&w.owner, ExportFormat::Json, path_str(&out), ids.as_deref())
+                .expect("export");
+            let text = fs::read_to_string(&out).expect("read");
+            assert!(
+                text.contains("Team") && text.contains("web.example.net"),
                 "{text}"
             );
         }

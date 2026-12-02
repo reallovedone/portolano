@@ -21,12 +21,14 @@
   import Badge from "../lib/ui/Badge.svelte";
   import Banner from "../lib/ui/Banner.svelte";
   import Button from "../lib/ui/Button.svelte";
+  import ButtonRow from "../lib/ui/ButtonRow.svelte";
   import ChartBackdrop from "../lib/ui/ChartBackdrop.svelte";
   import Checkbox from "../lib/ui/Checkbox.svelte";
   import ConfirmDialog from "../lib/ui/ConfirmDialog.svelte";
   import ContextMenu from "../lib/ui/ContextMenu.svelte";
   import Dialog from "../lib/ui/Dialog.svelte";
   import EmptyState from "../lib/ui/EmptyState.svelte";
+  import Form from "../lib/ui/Form.svelte";
   import FormRow from "../lib/ui/FormRow.svelte";
   import FormSection from "../lib/ui/FormSection.svelte";
   import Hint from "../lib/ui/Hint.svelte";
@@ -44,6 +46,7 @@
   import SegmentedControl from "../lib/ui/SegmentedControl.svelte";
   import Select from "../lib/ui/Select.svelte";
   import Separator from "../lib/ui/Separator.svelte";
+  import Slider from "../lib/ui/Slider.svelte";
   import Spinner from "../lib/ui/Spinner.svelte";
   import Switch from "../lib/ui/Switch.svelte";
   import TextArea from "../lib/ui/TextArea.svelte";
@@ -146,6 +149,7 @@
   let segIcons = $state("a");
   let switchOn = $state(true);
   let switchOff = $state(false);
+  let sliderValue = $state(13);
   let rowSelected = $state("prod");
   let radioMode = $state("inherit");
   let radioSingle = $state("a");
@@ -370,6 +374,21 @@
         <Button size="large" variant="primary">Large 32</Button>
         <Button size="compact">Compact</Button>
         <Button size="large">Large</Button>
+      </div>
+      <h3 class="group">Button rows (start, center, end)</h3>
+      <div class="stack">
+        <ButtonRow><Button>Start</Button><Button variant="primary">Primary</Button></ButtonRow>
+        <ButtonRow align="center"><Button>Center</Button><Button variant="primary">Primary</Button></ButtonRow>
+        <ButtonRow align="end"><Button>Cancel</Button><Button variant="primary">Save</Button></ButtonRow>
+      </div>
+      <h3 class="group">Form (fields in one column)</h3>
+      <Form onsubmit={(e) => e.preventDefault()}>
+        <TextField label="Name" />
+        <TextField label="Host" />
+      </Form>
+      <h3 class="group">Slider</h3>
+      <div class="stack">
+        <Slider label="Terminal font size" min={10} max={24} value={sliderValue} oninput={(v) => (sliderValue = v)} format={(v) => `${v} px`} />
       </div>
       <h3 class="group">Icon buttons (hover a button for its tooltip)</h3>
       <div class="row-wrap">

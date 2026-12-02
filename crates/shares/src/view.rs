@@ -22,6 +22,8 @@ pub struct RemoteNode {
     pub link_id: Uuid,
     pub source_id: Uuid,
     pub is_root: bool,
+    /// Owner and editor links: the node lives in a working copy this installation may change.
+    pub writable: bool,
 }
 
 /// A connection of a share whose target is new or changed and not confirmed yet: what the user
@@ -55,6 +57,16 @@ pub struct MergedView {
 /// The local id of the remote node `source_id` of link `link_id`.
 pub fn derive_id(link_id: Uuid, source_id: Uuid) -> Uuid {
     Uuid::new_v5(&link_id, source_id.as_bytes())
+}
+
+/// The id under which node `source_id` of `link` is shown: its own for an owner, derived for
+/// the others (and for an owner whose ids were taken).
+pub fn shown_id(link: &ShareLink, source_id: Uuid) -> Uuid {
+    if link.role == portolano_core_model::ShareRole::Owner && !link.derived_ids {
+        source_id
+    } else {
+        derive_id(link.id, source_id)
+    }
 }
 
 /// How a connection is listed for the user to approve: `node_id` is the id it is shown under.
@@ -109,19 +121,32 @@ pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
         .map(Node::id)
         .collect();
 
+    let writable_folders: BTreeSet<Uuid> = mounts
+        .iter()
+        .filter(|m| m.link.role.can_write())
+        .flat_map(|m| {
+            m.nodes
+                .iter()
+                .filter(|n| n.is_folder())
+                .map(|n| shown_id(&m.link, n.id()))
+        })
+        .collect();
     for mount in mounts {
         let link = &mount.link;
-        let mount_parent = link.parent_id.filter(|p| local_folders.contains(p));
+        // A share may also be mounted inside a folder of a share its owner edits.
+        let mount_parent = link
+            .parent_id
+            .filter(|p| local_folders.contains(p) || writable_folders.contains(p));
         let source_ids: BTreeSet<Uuid> = mount.nodes.iter().map(Node::id).collect();
         let mut unconfirmed = 0u32;
         let mut hosts = Vec::new();
         for node in &mount.nodes {
             let source_id = node.id();
-            let derived = derive_id(link.id, source_id);
+            let derived = shown_id(link, source_id);
             let is_root = node.parent_id().is_none();
             let parent_id = match node.parent_id() {
                 None => mount_parent,
-                Some(parent) => Some(derive_id(link.id, parent)),
+                Some(parent) => Some(shown_id(link, parent)),
             };
             let credential = |confirmed: bool| {
                 if confirmed {
@@ -154,10 +179,17 @@ pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
                     c.id = derived;
                     c.parent_id = parent_id;
                     c.credential = credential(confirmed);
+                    if let Some(local) = link
+                        .rdp_local
+                        .get(&source_id)
+                        .filter(|_| link.role.can_write())
+                    {
+                        crate::work::put_rdp(&mut c, local);
+                    }
                     if let ConnectionOptions::Ssh { jump_host, .. } = &mut c.options {
                         *jump_host = jump_host
                             .filter(|j| source_ids.contains(j))
-                            .map(|j| derive_id(link.id, j));
+                            .map(|j| shown_id(link, j));
                     }
                     Node::Connection(c)
                 }
@@ -169,6 +201,7 @@ pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
                     link_id: link.id,
                     source_id,
                     is_root,
+                    writable: link.role.can_write(),
                 },
             );
         }
@@ -254,6 +287,11 @@ mod tests {
             last_sync: None,
             last_error: None,
             overrides: BTreeMap::new(),
+            rdp_local: BTreeMap::new(),
+            derived_ids: false,
+            editor_key: None,
+            theirs_revision: 0,
+            removed_with_changes: false,
             confirmed_targets: BTreeMap::new(),
             owned: None,
         }

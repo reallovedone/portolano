@@ -7,6 +7,25 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- An RDP session that receives data it cannot understand now says so, instead of reporting that the connection was lost.
+- *Ctrl+Alt+Del* on a remote desktop now works while you are holding Ctrl or Alt, and no longer leaves them stuck or cuts your own hold short.
+- Tooltips near the right or left edge of the window stay on one line and inside the window instead of wrapping.
+
+## [0.5.0] - Unreleased
+
+### ✨ Added
+
+- Shared folders can now be edited by more than one person: the owner adds colleagues as editors in *Share info…* by pasting their identity code, and can remove them at any time.
+- Changes to a shared folder you own or edit are published automatically a few seconds after you make them; *Publish now* is in the folder's menu and in *Share info…*, and an icon shows changes that are not published yet.
+- When two people change the same connection at the same time, a *Resolve conflicts* window lets you pick, for each one, your version or theirs before publishing; changes to different connections are combined automatically.
+- If you are removed as an editor while you still have unpublished changes, you can save them as a local folder or discard them.
+
+### 🔄 Changed
+
+- A folder you share is now kept as a shared copy: its connections keep their settings, and options such as skipping the certificate check stay on your computer only and are never published. Exporting to JSON or RDP still includes the folders you own, but not the ones you only edit or follow.
+
 ## [0.4.1] - 2026-11-26
 
 ### 🔄 Changed
@@ -124,7 +143,8 @@ First public release.
 - Light and dark themes that follow the system.
 - Apple silicon and Intel Macs, and Windows 10/11 (64-bit).
 
-[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.0-rc1...HEAD
+[0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0-rc1
 [0.4.1]: https://github.com/reallovedone/portolano/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/reallovedone/portolano/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/reallovedone/portolano/compare/v0.3.0...v0.3.1

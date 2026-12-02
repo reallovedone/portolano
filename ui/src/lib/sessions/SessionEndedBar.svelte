@@ -4,6 +4,7 @@
   import type { Snippet } from "svelte";
   import type { HTMLAttributes } from "svelte/elements";
 
+  import ButtonRow from "../ui/ButtonRow.svelte";
   import Icon from "../ui/Icon.svelte";
 
   type Props = Omit<HTMLAttributes<HTMLDivElement>, "children" | "class"> & {
@@ -18,7 +19,7 @@
   <div class="bar" role="status">
     <Icon name="unplug" />
     <span class="text">{text}</span>
-    {#if actions}<span class="actions">{@render actions()}</span>{/if}
+    {#if actions}<ButtonRow>{@render actions()}</ButtonRow>{/if}
   </div>
 </div>
 
@@ -48,9 +49,5 @@
   .text {
     min-width: 0;
     color: var(--text-primary);
-  }
-  .actions {
-    display: inline-flex;
-    gap: var(--space-2);
   }
 </style>

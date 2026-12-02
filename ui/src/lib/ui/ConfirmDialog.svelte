@@ -25,7 +25,7 @@
   } = $props();
 </script>
 
-<Dialog {title} onclose={oncancel} width={420}>
+<Dialog {title} onclose={oncancel} size="sm">
   <p class="message">{message}</p>
   {#if error}
     <div class="error"><Banner variant="danger" role="alert">{error}</Banner></div>

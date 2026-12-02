@@ -26,13 +26,15 @@
   import { getApp } from "../state/app";
   import { detectMac } from "../shortcuts";
   import Button from "../ui/Button.svelte";
+  import ButtonRow from "../ui/ButtonRow.svelte";
+  import ChoiceGroup from "../ui/ChoiceGroup.svelte";
   import Dialog from "../ui/Dialog.svelte";
   import Hint from "../ui/Hint.svelte";
   import Select from "../ui/Select.svelte";
+  import Slider from "../ui/Slider.svelte";
   import Icon from "../ui/Icon.svelte";
   import Switch from "../ui/Switch.svelte";
   import IdentitySection from "../shares/IdentitySection.svelte";
-  import ChoiceGroup from "./ChoiceGroup.svelte";
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -55,8 +57,7 @@
   const updatesHeadingId = `settings-updates-${uid}`;
   const sizeHintId = `settings-size-hint-${uid}`;
 
-  function chooseSize(event: Event & { currentTarget: HTMLInputElement }): void {
-    const next = Number(event.currentTarget.value);
+  function chooseSize(next: number): void {
     dragging = null;
     void appearance.update({ terminalFontSize: next });
   }
@@ -252,22 +253,16 @@
     <div class="group">
       <h4>{t("appearance.terminalFontSize")}</h4>
       <div class="lift"><Hint id={sizeHintId}>{t("appearance.terminalFontSizeHint")}</Hint></div>
-      <div class="size">
-        <input
-          class="slider"
-          type="range"
-          min={TERMINAL_FONT_SIZE_MIN}
-          max={TERMINAL_FONT_SIZE_MAX}
-          step="1"
-          value={size}
-          aria-label={t("appearance.terminalFontSize")}
-          aria-describedby={sizeHintId}
-          aria-valuetext={t("appearance.terminalFontSizeOption", { size })}
-          oninput={(event) => (dragging = Number(event.currentTarget.value))}
-          onchange={chooseSize}
-        />
-        <output class="size-value">{t("appearance.terminalFontSizeOption", { size })}</output>
-      </div>
+      <Slider
+        label={t("appearance.terminalFontSize")}
+        value={size}
+        min={TERMINAL_FONT_SIZE_MIN}
+        max={TERMINAL_FONT_SIZE_MAX}
+        format={(value) => t("appearance.terminalFontSizeOption", { size: value })}
+        describedby={sizeHintId}
+        oninput={(value) => (dragging = value)}
+        onchange={chooseSize}
+      />
       <div class="terminal" role="img" aria-label={t("appearance.terminalPreview")} style:font-size="{size}px">
         <span style:color="var(--ansi-green)">{t("appearance.previewUser")}</span><span>:</span><span style:color="var(--ansi-blue)">{t("appearance.previewPath")}</span><span>$ {t("appearance.previewCommand")}</span>
       </div>
@@ -319,10 +314,10 @@
       {#if updates.settings?.currentVersion}
         <span class="version">{t("update.currentVersion", { version: updates.settings.currentVersion })}</span>
       {/if}
-      <span class="actions">
+      <ButtonRow>
         <Button size="compact" onclick={() => ui.open({ type: "releaseNotes" })}>{t("settings.releaseNotes")}</Button>
         <Button size="compact" onclick={() => ui.open({ type: "updates" })}>{t("update.menu")}</Button>
-      </span>
+      </ButtonRow>
     </div>
   </section>
 
@@ -377,10 +372,6 @@
   }
   .updates .page-head {
     margin-bottom: 0;
-  }
-  .actions {
-    display: flex;
-    gap: var(--space-2);
   }
   .about {
     display: flex;
@@ -560,28 +551,7 @@
     background: var(--accent);
   }
 
-  /* ---- Terminal font size: slider and a one-line terminal in the chosen size and scheme ---- */
-  .size {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .slider {
-    flex: 1;
-    min-width: 0;
-    accent-color: var(--accent);
-  }
-  .slider:focus-visible {
-    outline: var(--focus-ring-width) solid var(--focus-ring);
-    outline-offset: var(--focus-ring-offset);
-  }
-  .size-value {
-    min-width: var(--space-12);
-    text-align: right;
-    color: var(--text-secondary);
-    font-size: var(--font-size-md);
-    font-variant-numeric: tabular-nums;
-  }
+  /* ---- Terminal font size: a one-line terminal in the chosen size and scheme ---- */
   .terminal {
     padding: var(--space-3);
     overflow: hidden;

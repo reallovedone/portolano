@@ -4,12 +4,14 @@
 //! secret key of the identity never leaves the vault except inside an encrypted backup file the
 //! user asked for, and is never part of an answer.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use ed25519_dalek::VerifyingKey;
 use portolano_core_model::private_fs::write_private_atomic;
 use portolano_core_model::{CredentialRef, ErrorCode, ShareLocation};
 use portolano_shares::identity::{encode_public_code, fingerprint, PublicIdentity};
+use portolano_shares::merge::Choice;
 use portolano_vault::identity_backup;
 use secrecy::SecretString;
 use serde::Serialize;
@@ -18,7 +20,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::error::AppError;
-use crate::shares::{SharePreview, ShareService, ShareSummary};
+use crate::shares::{EditorInfo, SharePreview, ShareService, ShareSummary};
 use crate::state::AppState;
 
 /// An identity backup is a few hundred bytes; anything bigger is not one.
@@ -49,8 +51,12 @@ fn summary_of(record: &portolano_vault::IdentityRecord) -> Result<IdentitySummar
 }
 
 fn identity_get_impl(state: &AppState) -> Result<Option<IdentitySummary>, AppError> {
-    let vault = crate::state::lock_vault_mutex(&state.vault)?;
-    vault.identities()?.first().map(summary_of).transpose()
+    let summary = {
+        let vault = crate::state::lock_vault_mutex(&state.vault)?;
+        vault.identities()?.first().map(summary_of).transpose()?
+    };
+    state.shares.refresh_identity_keys();
+    Ok(summary)
 }
 
 fn already_have_one() -> AppError {
@@ -81,6 +87,8 @@ fn identity_create_impl(state: &AppState, name: &str) -> Result<IdentitySummary,
     getrandom::fill(&mut *secret)
         .map_err(|_| AppError::internal("no source of randomness is available"))?;
     let record = vault.add_identity(Uuid::new_v4(), &name, &secret)?;
+    drop(vault);
+    state.shares.refresh_identity_keys();
     summary_of(&record)
 }
 
@@ -129,6 +137,8 @@ fn identity_import_impl(
         return Err(already_have_one());
     }
     let record = vault.add_identity(Uuid::new_v4(), &name, &secret)?;
+    drop(vault);
+    state.shares.refresh_identity_keys();
     summary_of(&record)
 }
 
@@ -191,6 +201,35 @@ pub async fn share_publish(
     .await
 }
 
+/// Publishes the unpublished changes of an owned or edited folder now.
+#[tauri::command]
+pub async fn share_publish_now(
+    app: tauri::AppHandle,
+    link_id: Uuid,
+) -> Result<ShareSummary, AppError> {
+    use tauri::Manager;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.shares.publish_now(link_id)
+    })
+    .await
+}
+
+/// Settles the conflicts of a share (`choices`: item id to `mine` or `theirs`) and publishes.
+#[tauri::command]
+pub async fn share_resolve(
+    app: tauri::AppHandle,
+    link_id: Uuid,
+    choices: BTreeMap<Uuid, Choice>,
+) -> Result<ShareSummary, AppError> {
+    use tauri::Manager;
+    blocking(move || {
+        let state = app.state::<AppState>();
+        state.shares.resolve(link_id, choices)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn share_republish(
     app: tauri::AppHandle,
@@ -202,6 +241,43 @@ pub async fn share_republish(
         state.shares.republish(link_id)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn share_editors(
+    state: State<'_, AppState>,
+    link_id: Uuid,
+) -> Result<Vec<EditorInfo>, AppError> {
+    state.shares.editors(link_id)
+}
+
+#[tauri::command]
+pub async fn share_editor_preview(
+    state: State<'_, AppState>,
+    link_id: Uuid,
+    code: String,
+) -> Result<EditorInfo, AppError> {
+    state.shares.editor_preview(link_id, &code)
+}
+
+#[tauri::command]
+pub async fn share_editor_add(
+    app: tauri::AppHandle,
+    link_id: Uuid,
+    code: String,
+) -> Result<Vec<EditorInfo>, AppError> {
+    use tauri::Manager;
+    blocking(move || app.state::<AppState>().shares.editor_add(link_id, &code)).await
+}
+
+#[tauri::command]
+pub async fn share_editor_remove(
+    app: tauri::AppHandle,
+    link_id: Uuid,
+    key: String,
+) -> Result<Vec<EditorInfo>, AppError> {
+    use tauri::Manager;
+    blocking(move || app.state::<AppState>().shares.editor_remove(link_id, &key)).await
 }
 
 #[tauri::command]
@@ -244,6 +320,20 @@ pub async fn share_unsubscribe(app: tauri::AppHandle, link_id: Uuid) -> Result<(
         state.shares.unsubscribe(link_id)
     })
     .await
+}
+
+/// Keeps the unpublished changes of a share that is no longer edited as a new local folder.
+#[tauri::command]
+pub async fn share_removed_save(app: tauri::AppHandle, link_id: Uuid) -> Result<(), AppError> {
+    use tauri::Manager;
+    blocking(move || app.state::<AppState>().shares.removed_save(link_id)).await
+}
+
+/// Throws those changes away.
+#[tauri::command]
+pub async fn share_removed_discard(app: tauri::AppHandle, link_id: Uuid) -> Result<(), AppError> {
+    use tauri::Manager;
+    blocking(move || app.state::<AppState>().shares.removed_discard(link_id)).await
 }
 
 /// `credential`: `Inherit` removes the local choice. `node_id` is an id of the merged tree.

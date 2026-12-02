@@ -14,6 +14,7 @@
   import type { HTMLAttributes } from "svelte/elements";
 
   import type { IconName } from "../design/icons/registry";
+  import ButtonRow from "../ui/ButtonRow.svelte";
   import ChartBackdrop from "../ui/ChartBackdrop.svelte";
   import Icon from "../ui/Icon.svelte";
   import Spinner from "../ui/Spinner.svelte";
@@ -84,7 +85,9 @@
       {#if text}<p id={textId} class="text">{text}</p>{/if}
       {#if children}<div id={extraId} class="extra">{@render children()}</div>{/if}
     </div>
-    {#if actions}<div class="actions">{@render actions()}</div>{/if}
+    {#if actions}
+      <ButtonRow align={card ? "end" : "center"} wrap style="margin-top: var(--space-{card ? 2 : 1})">{@render actions()}</ButtonRow>
+    {/if}
   </div>
 </div>
 
@@ -182,18 +185,5 @@
     gap: var(--space-3);
     min-width: 0;
     align-items: inherit;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    margin-top: var(--space-1);
-  }
-  .card .actions {
-    justify-content: flex-end;
-    margin-top: var(--space-2);
   }
 </style>

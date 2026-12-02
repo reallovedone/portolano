@@ -335,6 +335,8 @@ describe("shared folders", () => {
     pendingHosts: [],
     location: null,
     publishPath: null,
+    dirty: false,
+    conflicts: [],
     ...extra,
   });
   // Top level: folder B, folder Z, connection C; mount roots "Alpha" and "Beta" (the names sort

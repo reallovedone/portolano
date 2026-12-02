@@ -41,7 +41,7 @@
   }
 </script>
 
-<Dialog title={t("share.credentialTitle", { name: node.name })} {onclose} width={460}>
+<Dialog title={t("share.credentialTitle", { name: node.name })} {onclose} size="md">
   <form id="{uid}-form" onsubmit={submit} novalidate>
     {#if saveError}
       <div class="banner"><Banner variant="danger" role="alert">{saveError}</Banner></div>

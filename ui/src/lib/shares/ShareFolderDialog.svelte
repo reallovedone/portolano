@@ -10,6 +10,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import Hint from "../ui/Hint.svelte";
   import TextField from "../ui/TextField.svelte";
   import BackupForm from "./BackupForm.svelte";
@@ -107,13 +108,13 @@
 </script>
 
 {#if step === "backup"}
-  <Dialog title={t("share.backupTitle")} {onclose} width={460}>
+  <Dialog title={t("share.backupTitle")} {onclose} size="md">
     <div class="gap"><Hint>{t("share.backupHint")}</Hint></div>
     <BackupForm ondone={() => onclose()} cancelLabel={t("share.backupSkip")} />
   </Dialog>
 {:else}
-  <Dialog title={t("share.shareTitle", { name: folderName })} {onclose} width={500}>
-    <form id="{uid}-form" class="form" onsubmit={submit} novalidate>
+  <Dialog title={t("share.shareTitle", { name: folderName })} {onclose} size="md">
+    <Form id="{uid}-form" onsubmit={submit} novalidate>
       <Hint>{t("share.shareHint")}</Hint>
       {#if error}
         <Banner variant="danger">{error}</Banner>
@@ -141,7 +142,7 @@
           {/snippet}
         </TextField>
       {/if}
-    </form>
+    </Form>
     {#snippet footer()}
       <Button onclick={onclose}>{t("common.cancel")}</Button>
       <Button type="submit" variant="primary" form="{uid}-form" disabled={busy || !loaded || locked || readFailed}>
@@ -151,13 +152,7 @@
   </Dialog>
 {/if}
 
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .gap {
+<style>  .gap {
     margin-bottom: var(--space-3);
   }
 </style>

@@ -7,6 +7,8 @@
   import { getApp } from "../state/app";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
+  import ButtonRow from "../ui/ButtonRow.svelte";
+  import Form from "../ui/Form.svelte";
   import TextField from "../ui/TextField.svelte";
 
   let {
@@ -67,7 +69,7 @@
   }
 </script>
 
-<form id="{uid}-form" class="form" onsubmit={submit} novalidate>
+<Form id="{uid}-form" onsubmit={submit} novalidate>
   {#if error}
     <Banner variant="danger">{error}</Banner>
   {/if}
@@ -83,21 +85,8 @@
     autocomplete="new-password"
     bind:value={confirmation}
   />
-  <div class="actions">
+  <ButtonRow align="end">
     <Button onclick={leave}>{cancelLabel}</Button>
     <Button type="submit" variant="primary" disabled={busy}>{t("share.backupSave")}</Button>
-  </div>
-</form>
-
-<style>
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-2);
-  }
-</style>
+  </ButtonRow>
+</Form>
