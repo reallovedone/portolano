@@ -10,6 +10,9 @@ use uuid::Uuid;
 use crate::format::{editors_signing_bytes, SharePayload, SignedShare};
 use crate::identity::decode_key;
 
+/// How far above the last known revision a file may be before it is refused.
+const MAX_REVISION_JUMP: u64 = 1 << 32;
+
 /// What a subscriber remembers about a share after the first acceptance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pinned {
@@ -36,6 +39,8 @@ pub enum Rejection {
     EditorsRollback,
     UnknownSigner,
     OldRevision,
+    /// The revision jumps absurdly far ahead: it would lock the share against later updates.
+    RevisionJump,
 }
 
 impl fmt::Display for Rejection {
@@ -53,6 +58,7 @@ impl fmt::Display for Rejection {
                 "The file was signed by someone who is not the owner or a listed editor."
             }
             Self::OldRevision => "The file is older than the version you already have.",
+            Self::RevisionJump => "The file has an implausible revision number. Update refused.",
         })
     }
 }
@@ -123,6 +129,9 @@ pub fn accept(pinned: &Pinned, share: &SignedShare, mode: AcceptMode) -> Result<
     if !signer_allowed(share, &pinned.owner_key) {
         return Err(Rejection::UnknownSigner);
     }
+    if payload.revision > pinned.last_revision.saturating_add(MAX_REVISION_JUMP) {
+        return Err(Rejection::RevisionJump);
+    }
     let fresh = match mode {
         AcceptMode::Update => payload.revision > pinned.last_revision,
         AcceptMode::Cached => payload.revision >= pinned.last_revision,
@@ -180,6 +189,19 @@ mod tests {
             first_pin(&signed(&payload, &editor)),
             Err(Rejection::EditorsNotSignedByOwner)
         );
+    }
+
+    #[test]
+    fn accept_rejects_an_absurd_revision_jump() {
+        let owner = Identity::generate("Ann").expect("rng");
+        let pinned = pinned_for(&owner, 1);
+        let far = signed(&sample(&owner, share_id(), (1 << 32) + 2), &owner);
+        assert_eq!(
+            accept(&pinned, &far, AcceptMode::Update),
+            Err(Rejection::RevisionJump)
+        );
+        let near = signed(&sample(&owner, share_id(), 1 << 32), &owner);
+        assert_eq!(accept(&pinned, &near, AcceptMode::Update), Ok(()));
     }
 
     #[test]
@@ -269,5 +291,49 @@ mod tests {
         let file = signed(&payload, &editor);
         assert_eq!(accept(&pinned, &file, AcceptMode::Update), Ok(()));
         assert!(first_pin(&file).is_ok());
+    }
+
+    #[test]
+    fn accept_takes_a_newer_editor_list_and_refuses_an_older_one() {
+        let owner = Identity::generate("Ann").expect("rng");
+        let editor = Identity::generate("Bob").expect("rng");
+        let pinned = pinned_for(&owner, 1);
+        let mut added = sample(&owner, share_id(), 2);
+        with_editors(&mut added, &owner, 2, &[&editor]);
+        assert_eq!(
+            accept(&pinned, &signed(&added, &owner), AcceptMode::Update),
+            Ok(())
+        );
+        // What the subscriber now trusts is the new list.
+        let pinned = first_pin(&signed(&added, &owner)).expect("pin");
+        assert_eq!(pinned.editors_version, 2);
+        let mut old = sample(&owner, share_id(), 3);
+        with_editors(&mut old, &owner, 1, &[]);
+        assert_eq!(
+            accept(&pinned, &signed(&old, &owner), AcceptMode::Update),
+            Err(Rejection::EditorsRollback)
+        );
+    }
+
+    #[test]
+    fn a_removed_editor_can_no_longer_sign() {
+        let owner = Identity::generate("Ann").expect("rng");
+        let editor = Identity::generate("Bob").expect("rng");
+        let mut removed = sample(&owner, share_id(), 3);
+        with_editors(&mut removed, &owner, 3, &[]);
+        let pinned = first_pin(&signed(&removed, &owner)).expect("pin");
+        let mut again = sample(&owner, share_id(), 4);
+        with_editors(&mut again, &owner, 3, &[]);
+        assert_eq!(
+            accept(&pinned, &signed(&again, &editor), AcceptMode::Update),
+            Err(Rejection::UnknownSigner)
+        );
+        // Re-publishing the old list that still names him is a rollback.
+        let mut stale = sample(&owner, share_id(), 4);
+        with_editors(&mut stale, &owner, 2, &[&editor]);
+        assert_eq!(
+            accept(&pinned, &signed(&stale, &editor), AcceptMode::Update),
+            Err(Rejection::EditorsRollback)
+        );
     }
 }

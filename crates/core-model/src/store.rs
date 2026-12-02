@@ -112,86 +112,14 @@ impl DocumentStore {
     /// Inserts or replaces a node (by id) and persists. Returns the stored node. A new node is
     /// appended; a replaced node keeps its position.
     pub fn upsert_node(&mut self, node: Node) -> Result<Node, ModelError> {
-        self.mutate(|doc| {
-            if node.name().trim().is_empty() {
-                return Err(ModelError::InvalidInput(
-                    "the name must not be empty".into(),
-                ));
-            }
-            if let Node::Connection(c) = &node {
-                // The host ends up in line-based stores (known hosts, pinned certificates).
-                if !crate::model::host_is_storable(c.host.trim()) {
-                    return Err(ModelError::InvalidInput(
-                        "the host must not contain spaces or control characters".into(),
-                    ));
-                }
-            }
-            let id = node.id();
-            check_parent(doc, id, node.parent_id())?;
-            match doc.nodes.iter().position(|n| n.id() == id) {
-                Some(pos) => {
-                    if doc.nodes[pos].is_folder()
-                        && !node.is_folder()
-                        && doc.nodes.iter().any(|n| n.parent_id() == Some(id))
-                    {
-                        return Err(ModelError::InvalidInput(
-                            "a folder that has children cannot become a connection".into(),
-                        ));
-                    }
-                    // Order belongs to `reorder` / `sort_by_name`: an edit keeps the stored
-                    // index whatever the caller sent, unless the node changes parent (then it
-                    // joins the unindexed nodes of its new group, as with `move_node`).
-                    let mut node = node;
-                    let moved = doc.nodes[pos].parent_id() != node.parent_id();
-                    node.set_sort_index(if moved {
-                        None
-                    } else {
-                        doc.nodes[pos].sort_index()
-                    });
-                    doc.nodes[pos] = node.clone();
-                    return Ok(node);
-                }
-                None => doc.nodes.push(node.clone()),
-            }
-            Ok(node)
-        })
+        self.mutate(|doc| doc.upsert_node(node))
     }
 
     /// Deletes a node and, for folders, all its descendants, then persists. In the same atomic
     /// change, every SSH `jump_host` that pointed at a deleted connection is cleared, so no
     /// reference is left dangling.
     pub fn delete_node(&mut self, id: Uuid) -> Result<(), ModelError> {
-        self.apply_batch(|doc| {
-            if doc.node(id).is_none() {
-                return Err(ModelError::NotFound(id.to_string()));
-            }
-            let mut doomed: HashSet<Uuid> = HashSet::from([id]);
-            // Fixed point over the parent links; terminates because the set only grows.
-            loop {
-                let before = doomed.len();
-                for node in &doc.nodes {
-                    if node.parent_id().is_some_and(|p| doomed.contains(&p)) {
-                        doomed.insert(node.id());
-                    }
-                }
-                if doomed.len() == before {
-                    break;
-                }
-            }
-            doc.nodes.retain(|n| !doomed.contains(&n.id()));
-            for node in &mut doc.nodes {
-                if let Node::Connection(Connection {
-                    options: ConnectionOptions::Ssh { jump_host, .. },
-                    ..
-                }) = node
-                {
-                    if jump_host.is_some_and(|j| doomed.contains(&j)) {
-                        *jump_host = None;
-                    }
-                }
-            }
-            Ok(())
-        })
+        self.apply_batch(|doc| doc.delete_node(id))
     }
 
     /// Turns every `CredentialRef::Id` pointing at `credential_id` (folders and connections)
@@ -232,16 +160,7 @@ impl DocumentStore {
     /// Re-parents a node (`None` = root), rejecting unknown or non-folder parents and cycles,
     /// then persists.
     pub fn move_node(&mut self, id: Uuid, new_parent_id: Option<Uuid>) -> Result<(), ModelError> {
-        self.mutate(|doc| {
-            if doc.node(id).is_none() {
-                return Err(ModelError::NotFound(id.to_string()));
-            }
-            check_parent(doc, id, new_parent_id)?;
-            for node in doc.nodes.iter_mut().filter(|n| n.id() == id) {
-                node.set_parent_id(new_parent_id);
-            }
-            Ok(())
-        })
+        self.mutate(|doc| doc.move_node(id, new_parent_id))
     }
 
     /// Moves a node under `new_parent_id` (`None` = root), right before the sibling `before`, or
@@ -265,90 +184,13 @@ impl DocumentStore {
         before: Option<Uuid>,
         visible_order_hint: Option<&[Uuid]>,
     ) -> Result<(), ModelError> {
-        self.mutate(|doc| {
-            let Some(node) = doc.node(id) else {
-                return Err(ModelError::NotFound(id.to_string()));
-            };
-            let is_folder = node.is_folder();
-            check_parent(doc, id, new_parent_id)?;
-            if let Some(before_id) = before {
-                let Some(target) = doc.node(before_id) else {
-                    return Err(ModelError::NotFound(before_id.to_string()));
-                };
-                if before_id == id
-                    || target.parent_id() != new_parent_id
-                    || target.is_folder() != is_folder
-                {
-                    return Err(ModelError::InvalidInput(
-                        "the node to move before must be a sibling of the same kind".into(),
-                    ));
-                }
-            }
-            let mut group = visible_order(doc, new_parent_id, is_folder);
-            if let Some(hint) = visible_order_hint {
-                let unindexed = group
-                    .iter()
-                    .all(|g| doc.node(*g).is_some_and(|n| n.sort_index().is_none()));
-                if unindexed {
-                    let members: HashSet<Uuid> = group.iter().copied().collect();
-                    let mut seen = HashSet::new();
-                    let mut hinted: Vec<Uuid> = hint
-                        .iter()
-                        .copied()
-                        .filter(|h| members.contains(h) && seen.insert(*h))
-                        .collect();
-                    hinted.extend(group.iter().copied().filter(|g| !seen.contains(g)));
-                    group = hinted;
-                }
-            }
-            group.retain(|sibling| *sibling != id);
-            let position = match before {
-                Some(before_id) => group.iter().position(|s| *s == before_id),
-                None => Some(group.len()),
-            }
-            .ok_or_else(|| ModelError::InvalidInput("the sibling is not in the group".into()))?;
-            group.insert(position, id);
-
-            let indices: HashMap<Uuid, u32> = group
-                .iter()
-                .zip(0u32..)
-                .map(|(node_id, index)| (*node_id, index))
-                .collect();
-            if indices.len() != group.len() {
-                return Err(ModelError::InvalidInput("too many siblings".into()));
-            }
-            for node in &mut doc.nodes {
-                if node.id() == id {
-                    node.set_parent_id(new_parent_id);
-                }
-                if let Some(index) = indices.get(&node.id()) {
-                    node.set_sort_index(Some(*index));
-                }
-            }
-            Ok(())
-        })
+        self.mutate(|doc| doc.reorder(id, new_parent_id, before, visible_order_hint))
     }
 
     /// Removes the manual order of the children of `parent_id` (`None` = root): they go back to
     /// alphabetical order. Deeper levels are left alone.
     pub fn sort_by_name(&mut self, parent_id: Option<Uuid>) -> Result<(), ModelError> {
-        self.mutate(|doc| {
-            if let Some(parent) = parent_id {
-                match doc.node(parent) {
-                    None => return Err(ModelError::NotFound(parent.to_string())),
-                    Some(p) if !p.is_folder() => {
-                        return Err(ModelError::InvalidInput(format!(
-                            "parent {parent} is not a folder"
-                        )))
-                    }
-                    Some(_) => {}
-                }
-            }
-            for node in doc.nodes.iter_mut().filter(|n| n.parent_id() == parent_id) {
-                node.set_sort_index(None);
-            }
-            Ok(())
-        })
+        self.mutate(|doc| doc.sort_by_name(parent_id))
     }
 
     /// Runs `f` once on a working copy of the document, then validates and saves the result
@@ -391,6 +233,199 @@ impl DocumentStore {
             self.document = snapshot;
         }
         result
+    }
+}
+
+/// The node operations of the store, on a plain document: the same rules apply to the
+/// working copy of a shared folder, which is edited in memory before it is saved.
+impl Document {
+    /// Inserts or replaces a node (by id). A new node is appended; a replaced node keeps its
+    /// position. Returns the stored node.
+    pub fn upsert_node(&mut self, node: Node) -> Result<Node, ModelError> {
+        if node.name().trim().is_empty() {
+            return Err(ModelError::InvalidInput(
+                "the name must not be empty".into(),
+            ));
+        }
+        if let Node::Connection(c) = &node {
+            // The host ends up in line-based stores (known hosts, pinned certificates).
+            if !crate::model::host_is_storable(c.host.trim()) {
+                return Err(ModelError::InvalidInput(
+                    "the host must not contain spaces or control characters".into(),
+                ));
+            }
+        }
+        let id = node.id();
+        check_parent(self, id, node.parent_id())?;
+        match self.nodes.iter().position(|n| n.id() == id) {
+            Some(pos) => {
+                if self.nodes[pos].is_folder()
+                    && !node.is_folder()
+                    && self.nodes.iter().any(|n| n.parent_id() == Some(id))
+                {
+                    return Err(ModelError::InvalidInput(
+                        "a folder that has children cannot become a connection".into(),
+                    ));
+                }
+                // Order belongs to `reorder` / `sort_by_name`: an edit keeps the stored
+                // index whatever the caller sent, unless the node changes parent (then it
+                // joins the unindexed nodes of its new group, as with `move_node`).
+                let mut node = node;
+                let moved = self.nodes[pos].parent_id() != node.parent_id();
+                node.set_sort_index(if moved {
+                    None
+                } else {
+                    self.nodes[pos].sort_index()
+                });
+                self.nodes[pos] = node.clone();
+                Ok(node)
+            }
+            None => {
+                self.nodes.push(node.clone());
+                Ok(node)
+            }
+        }
+    }
+
+    /// Deletes a node and, for folders, all its descendants. Every SSH `jump_host` that pointed
+    /// at a deleted connection is cleared, so no reference is left dangling.
+    pub fn delete_node(&mut self, id: Uuid) -> Result<(), ModelError> {
+        if self.node(id).is_none() {
+            return Err(ModelError::NotFound(id.to_string()));
+        }
+        let mut doomed: HashSet<Uuid> = HashSet::from([id]);
+        // Fixed point over the parent links; terminates because the set only grows.
+        loop {
+            let before = doomed.len();
+            for node in &self.nodes {
+                if node.parent_id().is_some_and(|p| doomed.contains(&p)) {
+                    doomed.insert(node.id());
+                }
+            }
+            if doomed.len() == before {
+                break;
+            }
+        }
+        self.nodes.retain(|n| !doomed.contains(&n.id()));
+        for node in &mut self.nodes {
+            if let Node::Connection(Connection {
+                options: ConnectionOptions::Ssh { jump_host, .. },
+                ..
+            }) = node
+            {
+                if jump_host.is_some_and(|j| doomed.contains(&j)) {
+                    *jump_host = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-parents a node (`None` = root), rejecting unknown or non-folder parents and cycles.
+    pub fn move_node(&mut self, id: Uuid, new_parent_id: Option<Uuid>) -> Result<(), ModelError> {
+        if self.node(id).is_none() {
+            return Err(ModelError::NotFound(id.to_string()));
+        }
+        check_parent(self, id, new_parent_id)?;
+        for node in self.nodes.iter_mut().filter(|n| n.id() == id) {
+            node.set_parent_id(new_parent_id);
+        }
+        Ok(())
+    }
+
+    /// See [`DocumentStore::reorder`].
+    pub fn reorder(
+        &mut self,
+        id: Uuid,
+        new_parent_id: Option<Uuid>,
+        before: Option<Uuid>,
+        visible_order_hint: Option<&[Uuid]>,
+    ) -> Result<(), ModelError> {
+        let Some(node) = self.node(id) else {
+            return Err(ModelError::NotFound(id.to_string()));
+        };
+        let is_folder = node.is_folder();
+        check_parent(self, id, new_parent_id)?;
+        if let Some(before_id) = before {
+            let Some(target) = self.node(before_id) else {
+                return Err(ModelError::NotFound(before_id.to_string()));
+            };
+            if before_id == id
+                || target.parent_id() != new_parent_id
+                || target.is_folder() != is_folder
+            {
+                return Err(ModelError::InvalidInput(
+                    "the node to move before must be a sibling of the same kind".into(),
+                ));
+            }
+        }
+        let mut group = visible_order(self, new_parent_id, is_folder);
+        if let Some(hint) = visible_order_hint {
+            let unindexed = group
+                .iter()
+                .all(|g| self.node(*g).is_some_and(|n| n.sort_index().is_none()));
+            if unindexed {
+                let members: HashSet<Uuid> = group.iter().copied().collect();
+                let mut seen = HashSet::new();
+                let mut hinted: Vec<Uuid> = hint
+                    .iter()
+                    .copied()
+                    .filter(|h| members.contains(h) && seen.insert(*h))
+                    .collect();
+                hinted.extend(group.iter().copied().filter(|g| !seen.contains(g)));
+                group = hinted;
+            }
+        }
+        group.retain(|sibling| *sibling != id);
+        let position = match before {
+            Some(before_id) => group.iter().position(|s| *s == before_id),
+            None => Some(group.len()),
+        }
+        .ok_or_else(|| ModelError::InvalidInput("the sibling is not in the group".into()))?;
+        group.insert(position, id);
+
+        let indices: HashMap<Uuid, u32> = group
+            .iter()
+            .zip(0u32..)
+            .map(|(node_id, index)| (*node_id, index))
+            .collect();
+        if indices.len() != group.len() {
+            return Err(ModelError::InvalidInput("too many siblings".into()));
+        }
+        for node in &mut self.nodes {
+            if node.id() == id {
+                node.set_parent_id(new_parent_id);
+            }
+            if let Some(index) = indices.get(&node.id()) {
+                node.set_sort_index(Some(*index));
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the manual order of the children of `parent_id` (`None` = root).
+    pub fn sort_by_name(&mut self, parent_id: Option<Uuid>) -> Result<(), ModelError> {
+        if let Some(parent) = parent_id {
+            match self.node(parent) {
+                None => return Err(ModelError::NotFound(parent.to_string())),
+                Some(p) if !p.is_folder() => {
+                    return Err(ModelError::InvalidInput(format!(
+                        "parent {parent} is not a folder"
+                    )))
+                }
+                Some(_) => {}
+            }
+        }
+        for node in self.nodes.iter_mut().filter(|n| n.parent_id() == parent_id) {
+            node.set_sort_index(None);
+        }
+        Ok(())
+    }
+
+    /// Whole-document invariants: unique ids, non-empty names, parents exist and are folders,
+    /// no parent cycles.
+    pub fn validate(&self) -> Result<(), ModelError> {
+        validate_document(self)
     }
 }
 

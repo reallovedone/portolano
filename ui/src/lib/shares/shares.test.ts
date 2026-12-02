@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "../../App.svelte";
 import { MOCK_MASTER_PASSWORD, createMockIpc, type MockIpc } from "../ipc/mock";
-import { MOCK_SHARE_IDS } from "../ipc/mock-shares";
+import { MOCK_EDITOR_IDS, MOCK_SHARE_IDS } from "../ipc/mock-shares";
+import { IpcError } from "../ipc/errors";
 import { createApp, type App as AppState } from "../state/app";
 import { createMockFilePicker } from "../transfer/files";
 import { treeSelectOptions } from "../ui/treeSelectTesting";
@@ -367,6 +368,30 @@ describe("ShareInfoDialog", () => {
     expect(app.doc.shares[0]?.pendingTargets).toBe(1);
   });
 
+  it("share_info_offers_save_or_discard_when_editing_was_withdrawn", async () => {
+    const { app, ipc } = await start({ shares: true });
+    app.ui.open({ type: "shareInfo", linkId: MOCK_SHARE_IDS.link });
+    await screen.findByRole("dialog", { name: "Shared folder “Team lab”" });
+    expect(screen.queryByRole("button", { name: "Save as local folder" })).toBeNull();
+
+    ipc.simulate.shareStatus(MOCK_SHARE_IDS.link, "removedWithChanges", null);
+    await fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    // Discarding asks first; cancelling changes nothing.
+    const confirm = await screen.findByRole("dialog", { name: "Discard unpublished changes" });
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(app.doc.shares[0]?.status).toBe("removedWithChanges");
+
+    await fireEvent.click(screen.getByRole("button", { name: "Save as local folder" }));
+    await waitFor(() => expect(app.doc.shares[0]?.status).toBe("ok"));
+    expect(screen.queryByRole("button", { name: "Save as local folder" })).toBeNull();
+
+    ipc.simulate.shareStatus(MOCK_SHARE_IDS.link, "removedWithChanges", null);
+    await fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    const again = await screen.findByRole("dialog", { name: "Discard unpublished changes" });
+    await fireEvent.click(within(again).getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(app.doc.shares[0]?.status).toBe("ok"));
+  });
+
   it("share_info_shows_publish_for_the_owner", async () => {
     const { app, ipc } = await start({ shares: true });
     await ipc.identityCreate("Ada");
@@ -382,7 +407,7 @@ describe("ShareInfoDialog", () => {
 });
 
 describe("share status", () => {
-  const base = { role: "subscriber" as const, status: "ok" as const, pendingTargets: 0, lastError: null, lastSync: null };
+  const base = { role: "subscriber" as const, status: "ok" as const, pendingTargets: 0, dirty: false, lastError: null, lastSync: null };
 
   it("a_failure_wins_over_hosts_waiting_for_confirmation", () => {
     expect(shareIndicator({ ...base, pendingTargets: 2 }).kind).toBe("pending");
@@ -390,6 +415,9 @@ describe("share status", () => {
     expect(shareIndicator({ ...base, status: "rejected" }).tone).toBe("warning");
     expect(shareIndicator({ ...base, status: "error" }).tone).toBe("danger");
     expect(shareIndicator({ ...base, role: "owner" }).kind).toBe("owned");
+    expect(shareIndicator({ ...base, pendingTargets: 2, status: "removedWithChanges" }).kind).toBe(
+      "removedWithChanges",
+    );
   });
 
   it("the_tooltip_says_the_state_the_reason_and_the_last_update", () => {
@@ -447,6 +475,72 @@ describe("share status in the tree", () => {
     expect(within(dialog).getByText("Offline: showing the last copy received")).toBeTruthy();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Sync now" }));
     await waitFor(() => expect(sync).toHaveBeenCalledWith(MOCK_SHARE_IDS.link));
+  });
+});
+
+const BOB_CODE = "portolano-id:1:Qm9i:Ym9iLWtleQ";
+
+describe("ShareInfoDialog editors", () => {
+  async function openOwned(options: Parameters<typeof createMockIpc>[0] = {}) {
+    const { app, ipc } = await start({ shares: true, ...options });
+    await ipc.identityCreate("Ada");
+    const lab = app.doc.nodes.find((n) => n.type === "folder" && n.name === "Lab")!;
+    const link = await ipc.sharePublish(lab.id, "/tmp/lab.portolano-share");
+    await app.doc.reload();
+    app.ui.open({ type: "shareInfo", linkId: link.id });
+    await screen.findByRole("dialog", { name: "Shared folder “Lab”" });
+    return { app, ipc, link };
+  }
+
+  it("share_editors_add_shows_name_and_fingerprint_then_adds_and_removes", async () => {
+    const { app, link } = await openOwned();
+    expect(await screen.findByText("Only you can edit this shared folder.")).toBeTruthy();
+    await fireEvent.input(screen.getByLabelText("Public code of the new editor"), { target: { value: BOB_CODE } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+    const candidate = await waitFor(() => {
+      const el = document.querySelector("[data-editor-candidate]");
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    expect(within(candidate).getByText("Bob")).toBeTruthy();
+    expect(within(candidate).getByText(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/)).toBeTruthy();
+    // Nothing is added until the user confirms.
+    expect(app.doc.shares.find((s) => s.id === link.id)?.revision).toBe(1);
+
+    await fireEvent.click(within(candidate).getByRole("button", { name: "Add editor" }));
+    await screen.findByRole("button", { name: "Remove Bob" });
+    expect(app.doc.shares.find((s) => s.id === link.id)?.revision).toBe(2);
+    expect(document.querySelector("[data-editor-candidate]")).toBeNull();
+
+    await fireEvent.click(screen.getByRole("button", { name: "Remove Bob" }));
+    const confirm = await screen.findByRole("dialog", { name: "Remove editor" });
+    await fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+    await screen.findByText("Only you can edit this shared folder.");
+    expect(app.doc.shares.find((s) => s.id === link.id)?.revision).toBe(3);
+  });
+
+  it("share_editors_refuses_a_bad_code_and_a_listed_person", async () => {
+    await openOwned();
+    const field = screen.getByLabelText("Public code of the new editor");
+    await fireEvent.input(field, { target: { value: "nonsense" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+    expect(await screen.findByText(/Could not add the editor.*invalid_input/)).toBeTruthy();
+    expect(document.querySelector("[data-editor-candidate]")).toBeNull();
+
+    await fireEvent.input(field, { target: { value: BOB_CODE } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add editor" }));
+    await screen.findByRole("button", { name: "Remove Bob" });
+    await fireEvent.input(field, { target: { value: BOB_CODE } });
+    await fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+    expect(await screen.findByText(/already an editor.*conflict/)).toBeTruthy();
+  });
+
+  it("share_editors_are_not_offered_to_a_subscriber", async () => {
+    const { app } = await start({ shares: true });
+    app.ui.open({ type: "shareInfo", linkId: MOCK_SHARE_IDS.link });
+    await screen.findByRole("dialog", { name: "Shared folder “Team lab”" });
+    expect(screen.queryByRole("heading", { name: "Editors" })).toBeNull();
   });
 });
 
@@ -658,5 +752,144 @@ describe("menu", () => {
     ipc.simulate.addRemoteFolderMenu();
     await screen.findByRole("dialog", { name: "Add a remote folder" });
     expect(app.ui.dialog?.type).toBe("addRemoteFolder");
+  });
+});
+
+describe("editor shares in the tree", () => {
+  const rootRow = (id: string): HTMLElement => document.querySelector(`[data-node-id="${id}"]`) as HTMLElement;
+  async function menuOf(id: string): Promise<void> {
+    await waitFor(() => expect(rootRow(id)).toBeTruthy());
+    await fireEvent.contextMenu(rootRow(id));
+  }
+
+  it("an_editor_root_shows_conflicts_and_unpublished_indicators", async () => {
+    await start({ shares: true, editorShares: true });
+    const kind = (id: string) => rootRow(id)?.querySelector("[data-share-status]")?.getAttribute("data-share-status");
+    await waitFor(() => expect(kind(MOCK_EDITOR_IDS.conflictRoot)).toBe("conflicts"));
+    expect(kind(MOCK_EDITOR_IDS.dirtyRoot)).toBe("unpublished");
+    expect(rootRow(MOCK_EDITOR_IDS.dirtyRoot).querySelector("[data-share-status]")?.getAttribute("title")).toContain("Publishing…");
+    // A subscriber stays read-only with its lock; the editor's items are not locked.
+    expect(rootRow(MOCK_EDITOR_IDS.conflictRoot).querySelector("[title='Part of a shared folder: read-only']")).toBeNull();
+  });
+
+  it("an_editor_can_rename_and_edit_but_a_subscriber_cannot", async () => {
+    const { app } = await start({ shares: true, editorShares: true });
+    expect(app.doc.remoteNodes[MOCK_EDITOR_IDS.conflictHost]).toBeUndefined();
+    await menuOf(MOCK_EDITOR_IDS.conflictRoot);
+    expect(await screen.findByRole("menuitem", { name: /Rename/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Edit/ })).toBeTruthy();
+    await fireEvent.keyDown(document.body, { key: "Escape" });
+    await menuOf(MOCK_SHARE_IDS.root);
+    await screen.findByRole("menuitem", { name: /Credential/ });
+    expect(screen.queryByRole("menuitem", { name: /Rename/ })).toBeNull();
+  });
+
+  it("publish_now_is_in_the_root_menu_and_publishes", async () => {
+    const { app, ipc } = await start({ shares: true, editorShares: true });
+    const spy = vi.spyOn(ipc, "sharePublishNow");
+    await menuOf(MOCK_EDITOR_IDS.dirtyRoot);
+    await fireEvent.click(await screen.findByRole("menuitem", { name: "Publish now" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(MOCK_EDITOR_IDS.dirtyLink));
+    await waitFor(() => expect(app.doc.shares.find((s) => s.id === MOCK_EDITOR_IDS.dirtyLink)?.dirty).toBe(false));
+  });
+
+  it("publish_now_is_not_offered_to_a_subscriber", async () => {
+    await start({ shares: true });
+    await menuOf(MOCK_SHARE_IDS.root);
+    await screen.findByRole("menuitem", { name: /Sync now/ });
+    expect(screen.queryByRole("menuitem", { name: "Publish now" })).toBeNull();
+  });
+
+  it("the_conflict_icon_opens_the_conflicts_window", async () => {
+    const { app } = await start({ shares: true, editorShares: true });
+    await waitFor(() => expect(rootRow(MOCK_EDITOR_IDS.conflictRoot)).toBeTruthy());
+    await fireEvent.click(within(rootRow(MOCK_EDITOR_IDS.conflictRoot)).getByRole("button", { name: "Resolve conflicts…" }));
+    await screen.findByRole("dialog", { name: "Conflicts in “Ops notes”" });
+    expect(app.ui.dialog?.type).toBe("shareConflicts");
+  });
+
+  it("dropping_between_a_share_and_the_local_tree_is_refused", async () => {
+    const { app } = await start({ shares: true, editorShares: true });
+    const { checkMove, workRootIds } = await import("../tree/model");
+    const roots = workRootIds(app.doc.shares);
+    expect(roots.has(MOCK_EDITOR_IDS.conflictRoot)).toBe(true);
+    const local = app.doc.nodes.find((n) => n.type === "folder" && n.name === "Lab")!;
+    expect(checkMove(app.doc.nodes, MOCK_EDITOR_IDS.conflictHost, local.id, app.doc.remoteNodes, roots)).toEqual({ ok: false, reason: "otherShare" });
+    expect(checkMove(app.doc.nodes, MOCK_EDITOR_IDS.conflictHost, MOCK_EDITOR_IDS.dirtyRoot, app.doc.remoteNodes, roots)).toEqual({ ok: false, reason: "otherShare" });
+  });
+});
+
+describe("ConflictsDialog", () => {
+  async function open(options: Parameters<typeof createMockIpc>[0] = {}) {
+    const started = await start({ shares: true, editorShares: true, ...options });
+    started.app.ui.open({ type: "shareConflicts", linkId: MOCK_EDITOR_IDS.conflictLink });
+    const dialog = await screen.findByRole("dialog", { name: "Conflicts in “Ops notes”" });
+    return { ...started, dialog };
+  }
+
+  it("shows_mine_and_theirs_with_only_the_fields_that_change", async () => {
+    const { dialog } = await open();
+    const item = dialog.querySelector(`[data-conflict="${MOCK_EDITOR_IDS.conflictHost}"]`) as HTMLElement;
+    expect(within(item).getByText("backup-mine.team.example")).toBeTruthy();
+    expect(within(item).getByText("backup-theirs.team.example")).toBeTruthy();
+    expect(within(item).getByText("2222")).toBeTruthy();
+    expect(within(item).queryByText("User")).toBeNull();
+    const gone = dialog.querySelector(`[data-conflict="${MOCK_EDITOR_IDS.conflictGone}"]`) as HTMLElement;
+    expect(within(gone).getByText("Deleted")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Resolve & publish" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("resolves_with_the_chosen_side_per_item_and_publishes", async () => {
+    const { app, ipc, dialog } = await open();
+    const spy = vi.spyOn(ipc, "shareResolve");
+    const item = dialog.querySelector(`[data-conflict="${MOCK_EDITOR_IDS.conflictHost}"]`) as HTMLElement;
+    await fireEvent.click(within(item).getByLabelText("Theirs"));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "All mine" }));
+    await fireEvent.click(within(item).getByLabelText("Theirs"));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Resolve & publish" }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(MOCK_EDITOR_IDS.conflictLink, {
+        [MOCK_EDITOR_IDS.conflictHost]: "theirs",
+        [MOCK_EDITOR_IDS.conflictGone]: "mine",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Conflicts in “Ops notes”" })).toBeNull());
+    expect(app.doc.shares.find((s) => s.id === MOCK_EDITOR_IDS.conflictLink)?.status).toBe("ok");
+  });
+
+  it("all_theirs_picks_every_item", async () => {
+    const { ipc, dialog } = await open();
+    const spy = vi.spyOn(ipc, "shareResolve");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "All theirs" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Resolve & publish" }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(MOCK_EDITOR_IDS.conflictLink, {
+        [MOCK_EDITOR_IDS.conflictHost]: "theirs",
+        [MOCK_EDITOR_IDS.conflictGone]: "theirs",
+      }),
+    );
+  });
+
+  it("shows_a_failure_in_the_dialog_and_keeps_it_open", async () => {
+    const { ipc, dialog } = await open();
+    vi.spyOn(ipc, "shareResolve").mockRejectedValue(new IpcError("io", "The share file is not writable."));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "All mine" }));
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Resolve & publish" }));
+    expect(await within(dialog).findByText(/The share file is not writable\. \(io\)/)).toBeTruthy();
+  });
+
+  it("share_info_offers_publish_now_and_the_conflicts_window", async () => {
+    const { app, ipc } = await start({ shares: true, editorShares: true });
+    app.ui.open({ type: "shareInfo", linkId: MOCK_EDITOR_IDS.dirtyLink });
+    const dialog = await screen.findByRole("dialog", { name: "Shared folder “Runbooks”" });
+    expect(within(dialog).getByText("Changes waiting to be published")).toBeTruthy();
+    const spy = vi.spyOn(ipc, "sharePublishNow");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Publish now" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(MOCK_EDITOR_IDS.dirtyLink));
+    await waitFor(() => expect(within(dialog).getByText("Nothing waiting")).toBeTruthy());
+    app.ui.open({ type: "shareInfo", linkId: MOCK_EDITOR_IDS.conflictLink });
+    const info = await screen.findByRole("dialog", { name: "Shared folder “Ops notes”" });
+    await fireEvent.click(within(info).getByRole("button", { name: "Resolve conflicts…" }));
+    await screen.findByRole("dialog", { name: "Conflicts in “Ops notes”" });
   });
 });

@@ -58,10 +58,14 @@ export interface RemoteNodeInfo {
   isRoot: boolean;
 }
 
-export type ShareRole = "subscriber" | "owner";
+export type ShareRole = "subscriber" | "owner" | "editor";
 
-/** Why a share needs attention (hosts to confirm are counted apart, in `pendingTargets`). */
-export type ShareStatus = "ok" | "offline" | "rejected" | "error" | "folderDeleted";
+/**
+ * Why a share needs attention (hosts to confirm are counted apart, in `pendingTargets`).
+ * `removedWithChanges`: editing was withdrawn while unpublished changes were kept.
+ * `conflicts`: both sides changed the same items; nothing is published until they are resolved.
+ */
+export type ShareStatus = "ok" | "offline" | "rejected" | "error" | "folderDeleted" | "removedWithChanges" | "conflicts";
 
 export type ShareLocation = { type: "path"; value: string } | { type: "url"; value: string };
 
@@ -86,6 +90,24 @@ export interface ShareSummary {
   pendingHosts: PendingHost[];
   location: ShareLocation | null;
   publishPath: string | null;
+  /** Owner or editor: the working copy differs from the last published version. */
+  dirty: boolean;
+  /** Items both sides changed in different ways; empty unless `status` is `conflicts`. */
+  conflicts: ShareConflict[];
+}
+
+/** Which side wins when resolving a conflict. */
+export type ShareChoice = "mine" | "theirs";
+
+/** One item changed on both sides; `null` means it does not exist on that side. */
+export interface ShareConflict {
+  /** The id inside the share: the key of the choices of `shareResolve`. */
+  id: Uuid;
+  /** The id in the merged tree. */
+  shownId: Uuid;
+  mine: Node | null;
+  theirs: Node | null;
+  base: Node | null;
 }
 
 /** A connection of a shared folder whose host is new or changed and not confirmed yet. */
@@ -114,6 +136,15 @@ export interface SharePreview {
   adjusted: string[];
   /** Every connection of the share with its target; subscribing confirms all of them. */
   hosts: PendingHost[];
+}
+
+/** A person who may edit a share you own. */
+export interface EditorInfo {
+  name: string;
+  /** Four groups of four hex digits, to compare out loud. */
+  fingerprint: string;
+  /** Public key (base64): what removing the editor refers to. */
+  key: string;
 }
 
 export interface IdentitySummary {

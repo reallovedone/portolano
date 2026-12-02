@@ -46,7 +46,7 @@ export interface ShareContext {
   readonly remoteNodes: RemoteMap;
 }
 
-/** The node belongs to a shared folder: it is read-only here. */
+/** The node belongs to a subscribed shared folder: it is read-only here (not for owner/editor). */
 export function isRemote(doc: Pick<ShareContext, "remoteNodes">, id: Uuid): boolean {
   return Object.hasOwn(doc.remoteNodes, id);
 }
@@ -62,7 +62,23 @@ export function shareOf(doc: ShareContext, id: Uuid): ShareSummary | undefined {
     const linkId = doc.remoteNodes[id]?.linkId;
     return doc.shares.find((s) => s.id === linkId);
   }
-  return doc.shares.find((s) => s.role === "owner" && s.rootNodeId === id);
+  return doc.shares.find((s) => s.role !== "subscriber" && s.rootNodeId === id);
+}
+
+/** Roots of the shares this installation owns or edits: their nodes change like local ones. */
+export function workRootIds(shares: readonly ShareSummary[]): Set<Uuid> {
+  return new Set(shares.flatMap((s) => (s.role !== "subscriber" && s.rootNodeId !== null ? [s.rootNodeId] : [])));
+}
+
+/** The owned/edited share root that holds `id` (or is `id`), or null for the rest of the tree. */
+function workScope(nodes: readonly Node[], roots: ReadonlySet<Uuid>, id: Uuid | null): Uuid | null {
+  const seen = new Set<Uuid>();
+  for (let cur = id; cur !== null && !seen.has(cur); ) {
+    if (roots.has(cur)) return cur;
+    seen.add(cur);
+    cur = nodes.find((n) => n.id === cur)?.parentId ?? null;
+  }
+  return null;
 }
 
 const isMountRoot = (remote: RemoteMap | undefined, id: Uuid): boolean =>
@@ -270,7 +286,7 @@ export function flattenTree(
 
 export type MoveCheck =
   | { ok: true }
-  | { ok: false; reason: "missing" | "notFolder" | "intoSelf" | "unchanged" | "readOnly" };
+  | { ok: false; reason: "missing" | "notFolder" | "intoSelf" | "unchanged" | "readOnly" | "otherShare" };
 
 /** Validates a move before sending it to the backend (which re-validates). */
 export function checkMove(
@@ -278,6 +294,7 @@ export function checkMove(
   id: Uuid,
   newParentId: Uuid | null,
   remote?: RemoteMap,
+  workRoots?: ReadonlySet<Uuid>,
 ): MoveCheck {
   const node = nodes.find((n) => n.id === id);
   if (!node) return { ok: false, reason: "missing" };
@@ -291,6 +308,10 @@ export function checkMove(
     if (subtreeIds(nodes, id).has(newParentId)) return { ok: false, reason: "intoSelf" };
   }
   if (node.parentId === newParentId) return { ok: false, reason: "unchanged" };
+  // An owned or edited share is its own scope: nothing crosses its border (the backend agrees).
+  if (workRoots && workRoots.size > 0 && workScope(nodes, workRoots, node.parentId) !== workScope(nodes, workRoots, newParentId)) {
+    return { ok: false, reason: "otherShare" };
+  }
   return { ok: true };
 }
 
@@ -299,12 +320,13 @@ export function moveTargets(
   nodes: readonly Node[],
   id: Uuid,
   remote?: RemoteMap,
+  workRoots?: ReadonlySet<Uuid>,
 ): { id: Uuid | null; name: string; depth: number }[] {
   const targets: { id: Uuid | null; name: string; depth: number }[] = [];
   const walk = (level: readonly TreeNode[], depth: number): void => {
     for (const entry of level) {
       if (entry.node.type !== "folder") continue;
-      if (checkMove(nodes, id, entry.node.id, remote).ok) {
+      if (checkMove(nodes, id, entry.node.id, remote, workRoots).ok) {
         targets.push({ id: entry.node.id, name: entry.node.name, depth });
       }
       walk(entry.children, depth + 1);

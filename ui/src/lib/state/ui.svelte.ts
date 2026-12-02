@@ -20,6 +20,8 @@ export type Dialog =
   | { type: "shareFolder"; folderId: Uuid }
   // "Share info…": who published it, the fingerprint, the state of a share.
   | { type: "shareInfo"; linkId: Uuid }
+  // "Resolve conflicts…": the items both sides of a shared folder changed.
+  | { type: "shareConflicts"; linkId: Uuid }
   // "Add Remote Folder…": subscribe to a folder shared by someone else.
   | { type: "addRemoteFolder" };
 

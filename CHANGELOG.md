@@ -7,6 +7,17 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### ✨ Added
+
+- Shared folders can now be edited by more than one person: the owner adds colleagues as editors in *Share info…* by pasting their identity code, and can remove them at any time.
+- Changes to a shared folder you own or edit are published automatically a few seconds after you make them; *Publish now* is in the folder's menu and in *Share info…*, and an icon shows changes that are not published yet.
+- When two people change the same connection at the same time, a *Resolve conflicts* window lets you pick, for each one, your version or theirs before publishing; changes to different connections are combined automatically.
+- If you are removed as an editor while you still have unpublished changes, you can save them as a local folder or discard them.
+
+### 🔄 Changed
+
+- A folder you share is now kept as a shared copy: its connections keep their settings, and options such as skipping the certificate check stay on your computer only and are never published. Exporting to JSON or RDP still includes the folders you own, but not the ones you only edit or follow.
+
 ## [0.4.1] - 2026-11-26
 
 ### 🔄 Changed

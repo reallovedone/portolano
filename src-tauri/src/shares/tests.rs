@@ -6,7 +6,8 @@ use secrecy::SecretString;
 use uuid::Uuid;
 
 use super::testkit::{
-    at, count_events, events, scratch, state_with_vault, subscribe, team_folder, world,
+    at, count_events, events, legacy_world, scratch, state_with_vault, subscribe, team_folder,
+    world,
 };
 use super::*;
 use crate::commands::model::with_document;
@@ -24,6 +25,14 @@ fn find(state: &AppState, name: &str) -> Option<Node> {
         Ok(doc.nodes.iter().find(|n| n.name() == name).cloned())
     })
     .expect("document")
+}
+
+/// Saves `node` (an id of the merged tree) the way the `doc_upsert_node` command does.
+fn edit_node(state: &AppState, node: Node) -> Result<Option<Node>, AppError> {
+    state.shares.with_store(|store| {
+        let remote = state.shares.remote_map(store.document())?;
+        state.shares.edit_work(store, &remote, WorkOp::Upsert(node))
+    })
 }
 
 fn raw_document(state: &AppState) -> String {
@@ -358,17 +367,11 @@ async fn changed_host_becomes_pending_until_confirmed() {
     assert_eq!(summaries(&w.sub)[0].pending_targets, 0);
 
     // The owner points the connection somewhere else.
-    w.owner
-        .shares
-        .with_store(|store| {
-            let Some(Node::Connection(mut c)) = store.document().node(w.web).cloned() else {
-                panic!("connection");
-            };
-            c.host = "elsewhere.example.net".into();
-            store.upsert_node(Node::Connection(c))?;
-            Ok(())
-        })
-        .expect("change host");
+    let Some(Node::Connection(mut c)) = find(&w.owner, "web") else {
+        panic!("connection");
+    };
+    c.host = "elsewhere.example.net".into();
+    edit_node(&w.owner, Node::Connection(c)).expect("change host");
     w.owner.shares.republish(w.link).expect("republish");
     let synced = w.sub.shares.sync(None).await.expect("sync");
     assert_eq!(synced[0].pending_targets, 1);
@@ -492,7 +495,7 @@ async fn unsubscribe_removes_link_cache_and_mount() {
 
 #[tokio::test]
 async fn deleted_owner_folder_shows_folder_deleted() {
-    let w = world();
+    let w = legacy_world();
     w.owner
         .shares
         .with_store(|store| Ok(store.delete_node(w.team)?))
@@ -571,7 +574,7 @@ async fn publishing_a_shared_folder_again_is_a_conflict() {
 
 #[test]
 fn a_folder_edited_while_signing_is_not_published_with_old_content() {
-    let w = world();
+    let w = legacy_world();
     let (signed, mut edited) = w
         .owner
         .shares
@@ -631,4 +634,1473 @@ fn a_publish_that_cannot_write_the_file_leaves_no_link() {
         .shares
         .publish(team, &file.to_string_lossy())
         .expect("publish after the failure");
+}
+
+// ---- working copies (owner and editor) ----
+
+fn local_has(state: &AppState, id: Uuid) -> bool {
+    state
+        .shares
+        .with_store(|store| Ok(store.document().node(id).is_some()))
+        .expect("document")
+}
+
+fn dirty(state: &AppState) -> bool {
+    summaries(state)[0].dirty
+}
+
+fn rename(state: &AppState, from: &str, to: &str) -> Result<Option<Node>, AppError> {
+    let Some(Node::Connection(mut c)) = find(state, from) else {
+        panic!("connection {from}");
+    };
+    c.name = to.into();
+    edit_node(state, Node::Connection(c))
+}
+
+#[test]
+fn migrating_the_owner_keeps_ids_and_is_idempotent() {
+    let w = legacy_world();
+    assert!(!w.owner.shares.work_path(w.link).exists());
+    let shell_before = find(&w.owner, "shell").expect("shell").id();
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("migrate");
+
+    let mounted = |name: &str| find(&w.owner, name).expect(name).id();
+    assert_eq!(mounted("Team"), w.team);
+    assert_eq!(mounted("web"), w.web);
+    // The folder left the local document; what a share cannot hold stays, next to it.
+    let local = raw_document(&w.owner);
+    assert!(!local_has(&w.owner, w.team) && !local_has(&w.owner, w.web));
+    assert_eq!(mounted("shell"), shell_before);
+    assert!(w.owner.shares.work_path(w.link).exists());
+    assert_eq!(summaries(&w.owner)[0].revision, 1);
+    assert!(!dirty(&w.owner));
+
+    // Repeating changes nothing.
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("again");
+    assert_eq!(raw_document(&w.owner), local);
+}
+
+#[tokio::test]
+async fn subscribers_see_no_change_after_the_owner_migrates() {
+    let w = legacy_world();
+    let summary = subscribe(&w).await;
+    let before = find(&w.sub, "web").expect("web").id();
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("migrate");
+    w.owner.shares.republish(w.link).expect("republish");
+    let synced = w.sub.shares.sync(None).await.expect("sync");
+    assert_eq!(synced[0].id, summary.id);
+    assert_eq!(synced[0].pending_targets, 0);
+    assert_eq!(find(&w.sub, "web").expect("web").id(), before);
+}
+
+#[test]
+fn a_migration_interrupted_after_the_working_copy_is_finished_later() {
+    let w = legacy_world();
+    // The first step of a migration: the working copy is on disk, the local nodes are not gone.
+    let nodes = w
+        .owner
+        .shares
+        .with_store(|store| {
+            prepare_for_publish(store.document(), w.team).map_err(|e| share_error(&e))
+        })
+        .expect("nodes");
+    w.owner
+        .shares
+        .write_work(w.link, &nodes)
+        .expect("working copy");
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("finish");
+    assert_eq!(find(&w.owner, "web").expect("web").id(), w.web);
+    assert!(!local_has(&w.owner, w.web));
+}
+
+#[test]
+fn owner_edits_go_to_the_working_copy_and_not_to_the_local_document() {
+    let w = world();
+    let local = raw_document(&w.owner);
+    assert!(!dirty(&w.owner));
+
+    let saved = rename(&w.owner, "web", "web 2")
+        .expect("rename")
+        .expect("node");
+    assert_eq!(saved.id(), w.web, "answers with the shown id");
+    assert_eq!(
+        raw_document(&w.owner),
+        local,
+        "the local document is untouched"
+    );
+    assert!(dirty(&w.owner));
+
+    // A new item inside the folder, then a move, a sort and a delete.
+    let root = find(&w.owner, "Team").expect("root").id();
+    let sub_folder = testkit::folder("Db", Some(root));
+    let db = edit_node(&w.owner, sub_folder)
+        .expect("folder")
+        .expect("node");
+    let host = testkit::ssh(
+        "db",
+        "db.example.net",
+        Some(db.parent_id().expect("parent")),
+    );
+    let host = edit_node(&w.owner, host)
+        .expect("connection")
+        .expect("node");
+    w.owner
+        .shares
+        .with_store(|store| {
+            let remote = w.owner.shares.remote_map(store.document())?;
+            let moved = WorkOp::Move {
+                id: host.id(),
+                new_parent: Some(db.id()),
+            };
+            w.owner.shares.edit_work(store, &remote, moved)?;
+            w.owner
+                .shares
+                .edit_work(store, &remote, WorkOp::Sort(Some(root)))?;
+            w.owner
+                .shares
+                .edit_work(store, &remote, WorkOp::Delete(db.id()))?;
+            Ok(())
+        })
+        .expect("move, sort and delete");
+    assert!(find(&w.owner, "db").is_none());
+    assert_eq!(raw_document(&w.owner), local);
+
+    // Publishing makes it the base again.
+    let published = w.owner.shares.republish(w.link).expect("republish");
+    assert_eq!(published.revision, 2);
+    assert!(!dirty(&w.owner));
+    let share = decode(&fs::read(&w.file).expect("file")).expect("decode");
+    assert!(share.payload.nodes.iter().any(|n| n.name() == "web 2"));
+}
+
+#[test]
+fn working_copy_edits_keep_their_limits() {
+    let w = world();
+    let root = find(&w.owner, "Team").expect("root").id();
+    let web = find(&w.owner, "web").expect("web").id();
+    let code = |r: Result<Option<Node>, AppError>| r.expect_err("refused").code;
+    // No local shell in a share.
+    let shell = testkit::local_shell("sh", Some(root));
+    assert_eq!(code(edit_node(&w.owner, shell)), ErrorCode::InvalidInput);
+    // Nothing crosses between the trees.
+    let local = testkit::folder("Local", None);
+    let local_id = local.id();
+    w.owner
+        .shares
+        .with_store(|store| Ok(store.upsert_node(local)?))
+        .expect("local folder");
+    let to_local = |op: fn(Uuid, Uuid) -> WorkOp| {
+        w.owner.shares.with_store(|store| {
+            let remote = w.owner.shares.remote_map(store.document())?;
+            w.owner.shares.edit_work(store, &remote, op(web, local_id))
+        })
+    };
+    let moved = to_local(|id, to| WorkOp::Move {
+        id,
+        new_parent: Some(to),
+    });
+    assert_eq!(moved.expect_err("cross").code, ErrorCode::InvalidInput);
+    // The folder itself is stopped being shared, not deleted.
+    let gone = w
+        .owner
+        .shares
+        .with_store(|store| {
+            let remote = w.owner.shares.remote_map(store.document())?;
+            w.owner
+                .shares
+                .edit_work(store, &remote, WorkOp::Delete(root))
+        })
+        .expect_err("root");
+    assert_eq!(gone.code, ErrorCode::InvalidInput);
+    assert!(!dirty(&w.owner));
+}
+
+#[tokio::test]
+async fn a_subscriber_cannot_write_to_a_share() {
+    let w = world();
+    subscribe(&w).await;
+    let before = raw_document(&w.sub);
+    let err = rename(&w.sub, "web", "mine").expect_err("read only");
+    assert_eq!(err.code, ErrorCode::ReadOnly);
+    let root = find(&w.sub, "Team").expect("root").id();
+    let err = w
+        .sub
+        .shares
+        .with_store(|store| {
+            let remote = w.sub.shares.remote_map(store.document())?;
+            w.sub.shares.edit_work(store, &remote, WorkOp::Delete(root))
+        })
+        .expect_err("read only");
+    assert_eq!(err.code, ErrorCode::ReadOnly);
+    assert_eq!(raw_document(&w.sub), before);
+    assert!(
+        !summaries(&w.sub)[0].dirty,
+        "only writers have changes to publish"
+    );
+}
+
+#[test]
+fn an_edited_working_copy_is_loaded_again_at_startup() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    let restarted = AppState::new(w._owner_dir.path().to_path_buf());
+    assert!(find(&restarted, "web 2").is_some());
+    assert!(dirty(&restarted));
+    assert_eq!(summaries(&restarted)[0].last_error, None);
+    assert_eq!(summaries(&restarted)[0].root_node_id, Some(w.team));
+
+    // Without the working copy the last published version comes back.
+    fs::remove_file(w.owner.shares.work_path(w.link)).expect("remove");
+    let restarted = AppState::new(w._owner_dir.path().to_path_buf());
+    assert!(find(&restarted, "web").is_some());
+    assert!(!dirty(&restarted));
+}
+
+#[test]
+fn a_damaged_working_copy_is_set_aside_and_the_published_version_returns() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    let path = w.owner.shares.work_path(w.link);
+    fs::write(&path, b"garbage").expect("damage");
+    let restarted = AppState::new(w._owner_dir.path().to_path_buf());
+    assert!(find(&restarted, "web").is_some());
+    let shown = &summaries(&restarted)[0];
+    assert!(shown.last_error.is_some());
+    assert!(!shown.dirty);
+    assert!(!path.exists());
+    assert!(path.with_extension("json.damaged").exists());
+}
+
+#[test]
+fn stopping_a_share_gives_the_owner_the_folder_back() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    w.owner.shares.unsubscribe(w.link).expect("stop sharing");
+    assert!(summaries(&w.owner).is_empty());
+    assert!(!w.owner.shares.work_path(w.link).exists());
+    assert!(local_has(&w.owner, w.team) && local_has(&w.owner, w.web));
+    assert_eq!(find(&w.owner, "web 2").expect("edited").id(), w.web);
+}
+
+// ---- review fixes ----
+
+fn rdp_node(parent: Uuid) -> Node {
+    let Node::Connection(mut c) = super::testkit::ssh("desk", "desk.example.net", Some(parent))
+    else {
+        unreachable!("ssh() builds a connection");
+    };
+    c.options = ConnectionOptions::Rdp {
+        width: None,
+        height: None,
+        domain: None,
+        ignore_cert: true,
+        allow_without_nla: true,
+        kerberos_kdc: Some("kdc.example.net".into()),
+        share_clipboard: true,
+        mac_shortcuts: false,
+    };
+    Node::Connection(c)
+}
+
+fn add_local(state: &AppState, node: Node) {
+    crate::commands::model::with_store(state, |store| {
+        store.upsert_node(node)?;
+        Ok(())
+    })
+    .expect("store");
+}
+
+fn rdp_flags(node: Node) -> (bool, bool, bool, Option<String>) {
+    match node {
+        Node::Connection(Connection {
+            options:
+                ConnectionOptions::Rdp {
+                    ignore_cert,
+                    allow_without_nla,
+                    share_clipboard,
+                    kerberos_kdc,
+                    ..
+                },
+            ..
+        }) => (
+            ignore_cert,
+            allow_without_nla,
+            share_clipboard,
+            kerberos_kdc,
+        ),
+        _ => panic!("not rdp"),
+    }
+}
+
+#[test]
+fn rdp_settings_of_the_owner_survive_the_migration_and_edits_but_not_the_file() {
+    let w = legacy_world();
+    add_local(&w.owner, rdp_node(w.team));
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("migrate");
+    let kdc = Some("kdc.example.net".to_owned());
+    let shown = rdp_flags(find(&w.owner, "desk").expect("desk"));
+    assert_eq!(shown, (true, true, true, kdc.clone()));
+    // The working copy, which is what gets published, carries none of it.
+    let WorkRead::Valid(nodes) = w.owner.shares.read_work(w.link) else {
+        panic!("work file");
+    };
+    let published = nodes
+        .iter()
+        .find(|n| n.name() == "desk")
+        .cloned()
+        .expect("desk");
+    assert_eq!(rdp_flags(published), (false, false, false, None));
+
+    // An edit keeps them, and a changed flag is saved as a local choice.
+    rename(&w.owner, "desk", "desk 2").expect("rename");
+    assert_eq!(
+        rdp_flags(find(&w.owner, "desk 2").expect("desk")),
+        (true, true, true, kdc)
+    );
+    let Some(Node::Connection(mut c)) = find(&w.owner, "desk 2") else {
+        panic!("desk 2");
+    };
+    if let ConnectionOptions::Rdp { ignore_cert, .. } = &mut c.options {
+        *ignore_cert = false;
+    }
+    edit_node(&w.owner, Node::Connection(c)).expect("edit");
+    assert!(!rdp_flags(find(&w.owner, "desk 2").expect("desk")).0);
+
+    // Stopping the share gives them back with the folder.
+    w.owner.shares.unsubscribe(w.link).expect("stop");
+    assert!(rdp_flags(find(&w.owner, "desk 2").expect("desk")).1);
+}
+
+#[test]
+fn a_jump_host_outside_the_folder_stops_the_migration_with_its_name() {
+    let w = legacy_world();
+    let bastion = super::testkit::ssh("bastion", "bastion.example.net", None);
+    let bastion_id = bastion.id();
+    add_local(&w.owner, bastion);
+    let Node::Connection(mut c) = super::testkit::ssh("inner", "inner.example.net", Some(w.team))
+    else {
+        unreachable!("ssh() builds a connection");
+    };
+    c.options = ConnectionOptions::Ssh {
+        jump_host: Some(bastion_id),
+        keepalive_secs: None,
+    };
+    add_local(&w.owner, Node::Connection(c));
+    let err = w
+        .owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect_err("must stop");
+    assert!(err.message.contains("inner"), "{}", err.message);
+    assert!(local_has(&w.owner, w.team) && local_has(&w.owner, w.web));
+}
+
+#[test]
+fn while_the_folder_is_local_the_working_copy_is_rebuilt_from_it() {
+    let w = legacy_world();
+    // A stale working copy from an interrupted migration, with a different content.
+    let mut stale = w
+        .owner
+        .shares
+        .with_store(|store| {
+            prepare_for_publish(store.document(), w.team).map_err(|e| share_error(&e))
+        })
+        .expect("nodes");
+    for n in &mut stale {
+        if n.id() == w.web {
+            if let Node::Connection(c) = n {
+                c.name = "stale".into();
+            }
+        }
+    }
+    let stale = sanitize(stale).expect("sanitize").nodes;
+    w.owner
+        .shares
+        .write_work(w.link, &stale)
+        .expect("working copy");
+    // Opened at startup, the local folder wins: the stale copy is not mounted, then rebuilt.
+    let restarted = AppState::new(w._owner_dir.path().to_path_buf());
+    assert!(find(&restarted, "stale").is_none());
+    assert!(find(&restarted, "web").is_some());
+}
+
+#[test]
+fn the_mounted_root_can_be_renamed_under_a_local_folder() {
+    let w = world();
+    let inbox = super::testkit::folder("Inbox", None);
+    let inbox_id = inbox.id();
+    add_local(&w.owner, inbox);
+    w.owner
+        .shares
+        .with_store(|store| {
+            let link = w.link;
+            store.apply_batch(|doc| {
+                if let Some(l) = doc.shares.iter_mut().find(|l| l.id == link) {
+                    l.parent_id = Some(inbox_id);
+                }
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .expect("mount point");
+    let Some(Node::Folder(mut root)) = find(&w.owner, "Team") else {
+        panic!("root");
+    };
+    assert_eq!(root.parent_id, Some(inbox_id));
+    root.name = "Squad".into();
+    edit_node(&w.owner, Node::Folder(root)).expect("rename the root");
+    let root = find(&w.owner, "Squad").expect("renamed");
+    assert_eq!(root.parent_id(), Some(inbox_id));
+    assert_eq!(summaries(&w.owner)[0].name, "Squad");
+}
+
+#[test]
+fn after_a_republish_an_earlier_edit_is_not_dirty() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    assert!(dirty(&w.owner));
+    w.owner.shares.republish(w.link).expect("republish");
+    assert!(!dirty(&w.owner));
+}
+
+#[test]
+fn stopping_a_share_is_all_or_nothing() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    // A local node with the id of a node in the share blocks the restore.
+    let Node::Connection(mut clash) = super::testkit::ssh("clash", "c.example.net", None) else {
+        unreachable!("ssh() builds a connection");
+    };
+    clash.id = w.web;
+    add_local(&w.owner, Node::Connection(clash));
+    assert!(w.owner.shares.unsubscribe(w.link).is_err());
+    assert_eq!(summaries(&w.owner).len(), 1);
+    assert!(w.owner.shares.work_path(w.link).exists());
+    assert!(find(&w.owner, "web 2").is_some());
+}
+
+#[test]
+fn a_new_item_cannot_reuse_an_id_of_the_working_copy() {
+    let w = world();
+    // With derived ids (an owner whose ids were taken, or an editor) a source id is not shown.
+    w.owner
+        .shares
+        .with_store(|store| {
+            let link = w.link;
+            store.apply_batch(|doc| {
+                if let Some(l) = doc.shares.iter_mut().find(|l| l.id == link) {
+                    l.derived_ids = true;
+                }
+                Ok(())
+            })?;
+            Ok(())
+        })
+        .expect("derived");
+    let mut node = super::testkit::ssh("twin", "t.example.net", Some(derive_id(w.link, w.team)));
+    node.set_id(w.web);
+    let err = edit_node(&w.owner, node).expect_err("must refuse");
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(find(&w.owner, "web").is_some());
+}
+
+#[test]
+fn owner_ids_do_not_change_through_migration_or_restore() {
+    let w = legacy_world();
+    let before: Vec<Uuid> =
+        with_document(&w.owner, |d| Ok(d.nodes.iter().map(Node::id).collect())).expect("ids");
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("migrate");
+    let after: Vec<Uuid> =
+        with_document(&w.owner, |d| Ok(d.nodes.iter().map(Node::id).collect())).expect("ids");
+    let (mut a, mut b) = (before.clone(), after);
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+    assert!(!summaries(&w.owner)[0].last_error.is_some());
+    w.owner.shares.unsubscribe(w.link).expect("stop");
+    assert!(local_has(&w.owner, w.team) && local_has(&w.owner, w.web));
+    let restored: Vec<Uuid> =
+        with_document(&w.owner, |d| Ok(d.nodes.iter().map(Node::id).collect())).expect("ids");
+    let mut c = restored;
+    c.sort();
+    assert_eq!(a, c);
+}
+
+#[tokio::test]
+async fn a_share_mounted_inside_the_migrated_folder_keeps_its_place() {
+    let w = legacy_world();
+    // A second share, subscribed by the owner's state, mounted inside the folder to migrate.
+    let other = super::testkit::world();
+    let preview = w
+        .owner
+        .shares
+        .preview(at(&other.file))
+        .await
+        .expect("preview");
+    let sub = w
+        .owner
+        .shares
+        .subscribe(preview.preview_id, Some(w.team))
+        .expect("subscribe");
+    let root = sub.root_node_id.expect("root");
+    let parent_of_root = || {
+        with_document(&w.owner, |d| Ok(d.node(root).and_then(Node::parent_id))).expect("document")
+    };
+    assert_eq!(parent_of_root(), Some(w.team));
+    w.owner
+        .shares
+        .with_store(|store| w.owner.shares.migrate_owner(store, w.link))
+        .expect("migrate");
+    assert_eq!(parent_of_root(), Some(w.team));
+    let link = |state: &AppState| {
+        state
+            .shares
+            .with_store(|store| {
+                Ok(store
+                    .document()
+                    .shares
+                    .iter()
+                    .find(|l| l.id == sub.id)
+                    .and_then(|l| l.parent_id))
+            })
+            .expect("link")
+    };
+    assert_eq!(link(&w.owner), Some(w.team));
+    w.owner.shares.unsubscribe(w.link).expect("stop");
+    assert_eq!(link(&w.owner), Some(w.team));
+}
+
+fn code_of(name: &str) -> (Identity, String) {
+    let who = Identity::generate(name).expect("rng");
+    let code = portolano_shares::identity::encode_public_code(&who.public());
+    (who, code)
+}
+
+fn published_editors(w: &testkit::World) -> (u64, Vec<String>) {
+    let share = decode(&fs::read(&w.file).expect("file")).expect("decode");
+    let names = share.payload.editors.keys.iter().map(|k| k.name.clone());
+    (share.payload.editors.version, names.collect())
+}
+
+#[tokio::test]
+async fn adding_and_removing_an_editor_republishes_a_signed_list() {
+    let w = world();
+    subscribe(&w).await;
+    let (bob, code) = code_of("Bob");
+
+    let seen = w
+        .owner
+        .shares
+        .editor_preview(w.link, &code)
+        .expect("preview");
+    assert_eq!(seen.name, "Bob");
+    assert_eq!(seen.fingerprint, fingerprint(&bob.key.verifying_key()));
+
+    let list = w.owner.shares.editor_add(w.link, &code).expect("add");
+    assert_eq!(list, vec![seen.clone()]);
+    assert_eq!(published_editors(&w), (2, vec!["Bob".to_owned()]));
+    assert_eq!(summaries(&w.owner)[0].revision, 2);
+    // A subscriber that trusted the empty list takes the new one.
+    let synced = w.sub.shares.sync(None).await.expect("sync");
+    assert_eq!(
+        (synced[0].revision, synced[0].last_error.clone()),
+        (2, None)
+    );
+
+    // A plain republish keeps the list and its version.
+    w.owner.shares.republish(w.link).expect("republish");
+    assert_eq!(published_editors(&w), (2, vec!["Bob".to_owned()]));
+    assert_eq!(
+        w.owner.shares.editors(w.link).expect("list"),
+        vec![seen.clone()]
+    );
+
+    let list = w
+        .owner
+        .shares
+        .editor_remove(w.link, &seen.key)
+        .expect("remove");
+    assert!(list.is_empty());
+    assert_eq!(published_editors(&w), (3, Vec::new()));
+    let synced = w.sub.shares.sync(None).await.expect("sync");
+    assert_eq!(
+        (synced[0].revision, synced[0].last_error.clone()),
+        (4, None)
+    );
+}
+
+#[test]
+fn editor_changes_are_checked_before_anything_is_published() {
+    let w = world();
+    let (_, code) = code_of("Bob");
+    let own = {
+        let record = w
+            .owner
+            .vault
+            .lock()
+            .expect("vault")
+            .identities()
+            .expect("ids")[0]
+            .clone();
+        let key = VerifyingKey::from_bytes(&record.public_key).expect("key");
+        portolano_shares::identity::encode_public_code(
+            &portolano_shares::identity::PublicIdentity {
+                name: "Ada".into(),
+                key,
+            },
+        )
+    };
+    let code_of_err = |r: Result<EditorInfo, AppError>| r.expect_err("refused").code;
+    assert_eq!(
+        code_of_err(w.owner.shares.editor_preview(w.link, "not a code")),
+        ErrorCode::InvalidInput
+    );
+    assert_eq!(
+        code_of_err(w.owner.shares.editor_preview(w.link, &own)),
+        ErrorCode::InvalidInput
+    );
+    w.owner.shares.editor_add(w.link, &code).expect("add");
+    assert_eq!(
+        code_of_err(w.owner.shares.editor_preview(w.link, &code)),
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        w.owner
+            .shares
+            .editor_add(w.link, &code)
+            .expect_err("twice")
+            .code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(
+        w.owner
+            .shares
+            .editor_remove(w.link, "AAAA")
+            .expect_err("unknown")
+            .code,
+        ErrorCode::NotFound
+    );
+    // Only the first add was published.
+    assert_eq!(published_editors(&w), (2, vec!["Bob".to_owned()]));
+    assert_eq!(summaries(&w.owner)[0].revision, 2);
+}
+
+#[test]
+fn editor_changes_need_the_unlocked_vault_and_the_owner_role() {
+    let w = world();
+    let (_, code) = code_of("Bob");
+    w.owner.vault.lock().expect("vault").lock().expect("lock");
+    let err = w
+        .owner
+        .shares
+        .editor_add(w.link, &code)
+        .expect_err("locked");
+    assert_eq!(err.code, ErrorCode::VaultLocked);
+    assert_eq!(published_editors(&w), (1, Vec::new()));
+    assert_eq!(summaries(&w.owner)[0].revision, 1);
+    // Listing and previewing need no vault.
+    assert!(w.owner.shares.editors(w.link).expect("list").is_empty());
+    w.owner
+        .shares
+        .editor_preview(w.link, &code)
+        .expect("preview");
+}
+
+#[tokio::test]
+async fn a_subscriber_cannot_manage_editors() {
+    let w = world();
+    let link = subscribe(&w).await.id;
+    let (_, code) = code_of("Bob");
+    for err in [
+        w.sub.shares.editors(link).expect_err("list").code,
+        w.sub
+            .shares
+            .editor_preview(link, &code)
+            .expect_err("preview")
+            .code,
+        w.sub.shares.editor_add(link, &code).expect_err("add").code,
+        w.sub
+            .shares
+            .editor_remove(link, "x")
+            .expect_err("remove")
+            .code,
+    ] {
+        assert_eq!(err, ErrorCode::InvalidInput);
+    }
+    assert_eq!(
+        w.sub.shares.editors(link).expect_err("list").message,
+        NOT_OWNER
+    );
+}
+
+// ---- editor promotion, sync and demotion ----
+
+fn sub_link(w: &testkit::World) -> ShareLink {
+    w.sub
+        .shares
+        .with_store(|store| Ok(store.document().shares[0].clone()))
+        .expect("document")
+}
+
+/// Gives the subscriber a signing identity and makes the owner list it as an editor.
+fn make_editor(w: &testkit::World) -> String {
+    let secret = [9u8; 32];
+    w.sub
+        .vault
+        .lock()
+        .expect("vault")
+        .add_identity(Uuid::new_v4(), "Bob", &secret)
+        .expect("identity");
+    w.sub.shares.refresh_identity_keys();
+    let bob = Identity::from_secret(Uuid::new_v4(), "Bob", &secret);
+    let code = portolano_shares::identity::encode_public_code(&bob.public());
+    w.owner.shares.editor_add(w.link, &code).expect("add");
+    encode_key(&bob.key.verifying_key())
+}
+
+async fn sync_sub(w: &testkit::World) -> ShareSummary {
+    w.sub.shares.sync(None).await.expect("sync").remove(0)
+}
+
+fn owner_publishes_rename(w: &testkit::World, to: &str) {
+    rename(&w.owner, "web", to).expect("rename");
+    w.owner.shares.republish(w.link).expect("republish");
+}
+
+#[tokio::test]
+async fn a_listed_subscriber_becomes_an_editor_with_the_vault_locked() {
+    let w = world();
+    let first = subscribe(&w).await;
+    let shown = first.root_node_id.expect("root");
+    let web = find(&w.sub, "web").expect("web").id();
+    let wanted = CredentialRef::Id { id: Uuid::new_v4() };
+    w.sub.shares.set_credential(web, wanted).expect("choose");
+    let key = make_editor(&w);
+    w.sub.vault.lock().expect("vault").lock().expect("lock");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.role, ShareRole::Editor);
+    assert_eq!(synced.last_error, None);
+    assert!(!synced.dirty);
+    assert_eq!(synced.root_node_id, Some(shown));
+    let link = sub_link(&w);
+    assert_eq!(link.editor_key, Some(key));
+    assert_eq!(link.overrides.len(), 1);
+    // The nodes are writable now, with the same ids and the same credential choice.
+    assert_eq!(find(&w.sub, "web").expect("web").id(), web);
+    rename(&w.sub, "web", "web edited").expect("edit");
+    assert!(dirty(&w.sub));
+    let Some(Node::Connection(c)) = find(&w.sub, "web edited") else {
+        panic!("edited node");
+    };
+    assert_eq!(c.credential, wanted);
+}
+
+#[tokio::test]
+async fn an_editor_without_changes_follows_the_new_revision() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    owner_publishes_rename(&w, "web 2");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!((synced.revision, synced.dirty), (3, false));
+    assert!(find(&w.sub, "web 2").is_some());
+    assert!(!w.sub.shares.theirs_path(sub_link(&w).id).exists());
+    assert_eq!(sub_link(&w).theirs_revision, 0);
+    // Editable on the new base.
+    rename(&w.sub, "web 2", "web 3").expect("edit");
+    assert!(dirty(&w.sub));
+}
+
+#[tokio::test]
+async fn an_editor_with_changes_keeps_the_copy_and_saves_the_remote_one_apart() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    let before = sync_sub(&w).await.revision;
+    rename(&w.sub, "web", "mine").expect("edit");
+    owner_publishes_rename(&w, "theirs");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!((synced.revision, synced.dirty), (before, true));
+    assert!(find(&w.sub, "mine").is_some());
+    assert!(find(&w.sub, "theirs").is_none());
+    let link = sub_link(&w);
+    assert_eq!(link.theirs_revision, before + 1);
+    let kept = decode(&fs::read(w.sub.shares.theirs_path(sub_link(&w).id)).expect("theirs"))
+        .expect("file");
+    assert_eq!(kept.payload.revision, before + 1);
+    // The base still is the old one.
+    assert_eq!(link.last_revision, before);
+    // The same file again changes nothing.
+    sync_sub(&w).await;
+    assert_eq!(sub_link(&w).theirs_revision, before + 1);
+}
+
+#[tokio::test]
+async fn an_editor_removed_without_changes_goes_back_to_subscriber() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.role, ShareRole::Subscriber);
+    assert_eq!(synced.status, ShareStatus::Ok);
+    assert!(!sub_link(&w).removed_with_changes);
+    assert!(!w.sub.shares.work_path(sub_link(&w).id).exists());
+    assert!(rename(&w.sub, "web", "x").is_err());
+}
+
+#[tokio::test]
+async fn an_editor_removed_with_changes_can_save_them_as_a_local_folder() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    rename(&w.sub, "web", "mine").expect("edit");
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.role, ShareRole::Subscriber);
+    assert_eq!(synced.status, ShareStatus::RemovedWithChanges);
+    assert!(find(&w.sub, "mine").is_none());
+    // Not while the choice is open.
+    assert!(w.sub.shares.unsubscribe(sub_link(&w).id).is_err());
+
+    w.sub.shares.removed_save(sub_link(&w).id).expect("save");
+    let after = &summaries(&w.sub)[0];
+    assert_eq!(after.status, ShareStatus::Ok);
+    assert!(!w.sub.shares.work_path(sub_link(&w).id).exists());
+    let mine = find(&w.sub, "mine").expect("local copy");
+    assert_ne!(mine.id(), w.web);
+    let shown = find(&w.sub, "web").expect("mounted").id();
+    assert_ne!(mine.id(), shown);
+    assert!(w.sub.shares.removed_save(sub_link(&w).id).is_err());
+}
+
+#[tokio::test]
+async fn an_editor_removed_with_changes_can_discard_them() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    rename(&w.sub, "web", "mine").expect("edit");
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+    sync_sub(&w).await;
+
+    w.sub
+        .shares
+        .removed_discard(sub_link(&w).id)
+        .expect("discard");
+    assert_eq!(summaries(&w.sub)[0].status, ShareStatus::Ok);
+    assert!(!w.sub.shares.work_path(sub_link(&w).id).exists());
+    assert!(find(&w.sub, "mine").is_none());
+    w.sub
+        .shares
+        .unsubscribe(sub_link(&w).id)
+        .expect("unsubscribe");
+}
+
+#[tokio::test]
+async fn syncing_does_not_change_the_role_of_an_owner() {
+    let w = world();
+    let synced = w.owner.shares.sync(Some(w.link)).await.expect("sync");
+    assert_eq!(synced[0].role, ShareRole::Owner);
+    assert_eq!(summaries(&w.owner)[0].role, ShareRole::Owner);
+}
+
+// ---- automatic publication and merge (B4) ----
+
+fn file_revision(w: &testkit::World) -> u64 {
+    decode(&fs::read(&w.file).expect("file"))
+        .expect("decode")
+        .payload
+        .revision
+}
+
+fn file_signer(w: &testkit::World) -> String {
+    encode_key(
+        &decode(&fs::read(&w.file).expect("file"))
+            .expect("decode")
+            .signer,
+    )
+}
+
+fn add_folder(state: &AppState, name: &str, parent: Uuid) {
+    edit_node(state, testkit::folder(name, Some(parent))).expect("add");
+}
+
+fn unlock(state: &AppState) {
+    let mut vault = state.vault.lock().expect("vault");
+    vault
+        .unlock(SecretString::from("test password".to_owned()))
+        .expect("unlock");
+    drop(vault);
+    state.shares.refresh_identity_keys();
+}
+
+#[test]
+fn publishing_with_the_base_unchanged_signs_the_next_revision() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    assert!(dirty(&w.owner));
+    let summary = w.owner.shares.publish_now(w.link).expect("publish");
+    assert_eq!((summary.revision, summary.dirty), (2, false));
+    assert_eq!(file_revision(&w), 2);
+    // Nothing left to publish: the file stays as it is.
+    w.owner.shares.publish_now(w.link).expect("again");
+    assert_eq!(file_revision(&w), 2);
+}
+
+#[tokio::test]
+async fn an_editor_merges_a_newer_revision_and_the_owner_receives_the_result() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    rename(&w.sub, "web", "mine").expect("edit");
+    add_folder(&w.owner, "Extra", w.team);
+    w.owner.shares.republish(w.link).expect("republish");
+    let theirs = file_revision(&w);
+
+    // The sync merges and publishes in one go.
+    let synced = sync_sub(&w).await;
+    assert_eq!((synced.revision, synced.dirty), (theirs + 1, false));
+    assert_eq!(file_revision(&w), theirs + 1);
+    assert_eq!(file_signer(&w), key);
+    assert!(find(&w.sub, "mine").is_some() && find(&w.sub, "Extra").is_some());
+
+    let owner = w.owner.shares.sync(None).await.expect("sync").remove(0);
+    assert_eq!(owner.role, ShareRole::Owner);
+    assert_eq!((owner.revision, owner.dirty), (theirs + 1, false));
+    assert!(find(&w.owner, "mine").is_some());
+    assert!(find(&w.owner, "Extra").is_some());
+}
+
+#[tokio::test]
+async fn conflicts_publish_nothing_survive_a_restart_and_resolve() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    rename(&w.sub, "web", "mine").expect("edit");
+    owner_publishes_rename(&w, "theirs");
+    let theirs = file_revision(&w);
+
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.status, ShareStatus::Conflicts);
+    assert_eq!(synced.conflicts.len(), 1);
+    assert!(synced.dirty);
+    assert_eq!(file_revision(&w), theirs, "nothing is written");
+    let conflict = synced.conflicts[0].clone();
+    assert_eq!(conflict.mine.as_ref().map(Node::name), Some("mine"));
+    assert_eq!(conflict.theirs.as_ref().map(Node::name), Some("theirs"));
+
+    let restarted = AppState::new(w._sub_dir.path().to_path_buf());
+    let again = &summaries(&restarted)[0];
+    assert_eq!(again.status, ShareStatus::Conflicts);
+    assert_eq!(again.conflicts, synced.conflicts);
+
+    unlock(&restarted);
+    let choices = BTreeMap::from([(conflict.id, Choice::Mine)]);
+    let done = restarted
+        .shares
+        .resolve(sub_link(&w).id, choices)
+        .expect("resolve");
+    assert_eq!((done.status, done.dirty), (ShareStatus::Ok, false));
+    assert!(done.conflicts.is_empty());
+    assert_eq!(file_revision(&w), theirs + 1);
+    assert!(find(&restarted, "mine").is_some());
+    let kept = w.owner.shares.sync(None).await.expect("sync").remove(0);
+    assert_eq!(kept.revision, theirs + 1);
+    assert!(find(&w.owner, "mine").is_some());
+}
+
+#[tokio::test]
+async fn the_editor_list_follows_the_owner_and_survives_a_restart() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    owner_publishes_rename(&w, "web 2");
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.last_error, None);
+
+    let restarted = AppState::new(w._sub_dir.path().to_path_buf());
+    assert_eq!(summaries(&restarted)[0].last_error, None);
+    assert_eq!(summaries(&restarted)[0].role, ShareRole::Editor);
+    assert!(find(&restarted, "web 2").is_some());
+    rename(&w.owner, "web 2", "web 3").expect("rename");
+    w.owner.shares.republish(w.link).expect("republish");
+    let after = restarted.shares.sync(None).await.expect("sync").remove(0);
+    assert_eq!(
+        (after.last_error, after.revision),
+        (None, file_revision(&w))
+    );
+}
+
+#[test]
+fn a_locked_vault_keeps_the_changes_until_it_is_unlocked() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    w.owner.vault.lock().expect("vault").lock().expect("lock");
+    assert!(w.owner.shares.publish_now(w.link).is_err());
+    let summary = &summaries(&w.owner)[0];
+    assert!(summary.dirty);
+    assert!(summary.last_error.is_some());
+    assert_eq!(file_revision(&w), 1);
+
+    unlock(&w.owner);
+    let done = w.owner.shares.publish_now(w.link).expect("publish");
+    assert_eq!(
+        (done.revision, done.dirty, done.last_error),
+        (2, false, None)
+    );
+}
+
+#[tokio::test]
+async fn two_near_simultaneous_publications_do_not_overwrite_each_other() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let base = file_revision(&w);
+    rename(&w.owner, "web", "owner web").expect("owner edit");
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Extra", mounted);
+    // The owner publishes between the editor's last read and its write.
+    let owner = Arc::clone(&w.owner.shares);
+    let link = w.link;
+    w.sub.shares.set_before_write(move || {
+        owner.republish(link).expect("owner publishes");
+    });
+
+    let done = w.sub.shares.publish_now(sub_link(&w).id).expect("publish");
+    assert_eq!((done.dirty, done.status), (false, ShareStatus::Ok));
+    assert_eq!(file_revision(&w), base + 2);
+    let owner = w.owner.shares.sync(None).await.expect("sync").remove(0);
+    assert_eq!(owner.revision, base + 2);
+    assert!(find(&w.owner, "owner web").is_some());
+    assert!(find(&w.owner, "Extra").is_some());
+}
+
+#[tokio::test]
+async fn an_edit_is_published_on_its_own_after_the_pause() {
+    let w = world();
+    w.owner.shares.set_auto_delay(Duration::from_millis(60));
+    w.owner.shares.start_auto();
+    rename(&w.owner, "web", "web 2").expect("rename");
+    assert_eq!(file_revision(&w), 1, "not before the pause");
+    for _ in 0..150 {
+        if file_revision(&w) == 2 && !dirty(&w.owner) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(file_revision(&w), 2);
+    assert!(!dirty(&w.owner));
+    w.owner.shares.shutdown();
+}
+
+#[tokio::test]
+async fn two_files_of_the_same_revision_from_a_sync_client_are_merged() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let base_bytes = fs::read(&w.file).expect("file");
+    let base = file_revision(&w);
+
+    // Both write revision base+1 from the same base; the sync client keeps the owner's.
+    owner_publishes_rename(&w, "owner web");
+    let owner_bytes = fs::read(&w.file).expect("owner file");
+    fs::write(&w.file, &base_bytes).expect("back");
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Extra", mounted);
+    w.sub.shares.publish_now(sub_link(&w).id).expect("publish");
+    assert_eq!(file_revision(&w), base + 1);
+    fs::write(&w.file, &owner_bytes).expect("replaced");
+
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.last_error, None);
+    assert_eq!((synced.revision, synced.dirty), (base + 2, false));
+    assert_eq!(file_revision(&w), base + 2);
+    assert!(find(&w.sub, "owner web").is_some() && find(&w.sub, "Extra").is_some());
+    let owner = w.owner.shares.sync(None).await.expect("sync").remove(0);
+    assert_eq!(owner.revision, base + 2);
+    assert!(find(&w.owner, "owner web").is_some() && find(&w.owner, "Extra").is_some());
+}
+
+#[tokio::test]
+async fn an_unlisted_editor_with_nothing_of_its_own_just_follows() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+    let theirs = file_revision(&w);
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.last_error, None);
+    assert_eq!(
+        file_revision(&w),
+        theirs,
+        "nothing signed by the old editor"
+    );
+    assert!(!synced.dirty);
+}
+
+#[tokio::test]
+async fn a_stable_garbage_file_is_overwritten_by_the_owner() {
+    let w = world();
+    fs::write(&w.file, b"not a share at all, but new").expect("plant");
+    w.owner.shares.set_settle(Duration::from_millis(10));
+    rename(&w.owner, "web", "web 2").expect("rename");
+    // A decode failure that is stable is overwritten by the owner.
+    assert!(w.owner.shares.publish_now(w.link).is_ok());
+    assert_eq!(file_revision(&w), 2);
+}
+
+#[tokio::test]
+async fn a_file_that_changes_while_it_is_read_is_not_overwritten() {
+    let w = world();
+    fs::write(&w.file, b"half").expect("plant");
+    w.owner.shares.set_settle(Duration::from_millis(1));
+    let path = w.file.clone();
+    w.owner.shares.set_while_settling(move || {
+        fs::write(&path, b"half and more of it").expect("grow");
+    });
+    rename(&w.owner, "web", "web 2").expect("rename");
+    let err = w.owner.shares.publish_now(w.link).expect_err("changing");
+    assert!(err.message.contains("being written"));
+    assert_eq!(fs::read(&w.file).expect("file"), b"half and more of it");
+}
+
+#[tokio::test]
+async fn unsubscribing_removes_the_unconfirmed_copy() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Extra", mounted);
+    let id = sub_link(&w).id;
+    w.sub.shares.publish_now(id).expect("publish");
+    let prev = w
+        ._sub_dir
+        .path()
+        .join("shares")
+        .join(format!("{id}.prev.portolano-share"));
+    assert!(prev.exists(), "kept until a sync reads the file back");
+    sync_sub(&w).await;
+    assert!(!prev.exists(), "confirmed by the sync");
+    add_folder(&w.sub, "Again", mounted);
+    w.sub.shares.publish_now(id).expect("publish");
+    assert!(prev.exists());
+    w.sub.shares.unsubscribe(id).expect("unsubscribe");
+    assert!(!prev.exists());
+}
+
+#[tokio::test]
+async fn edits_that_keep_coming_are_published_after_the_longest_pause() {
+    let w = world();
+    w.owner.shares.set_auto_delay(Duration::from_millis(50));
+    w.owner.shares.start_auto();
+    // An edit every 30 ms keeps pushing the pause back; the cap (10 pauses) ends it.
+    let started = std::time::Instant::now();
+    let mut n = 0;
+    while file_revision(&w) == 1 && started.elapsed() < Duration::from_secs(5) {
+        add_folder(&w.owner, &format!("f{n}"), w.team);
+        n += 1;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(file_revision(&w) >= 2, "published although edits go on");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    w.owner.shares.shutdown();
+}
+
+// ---- the share file is not trusted (B4 review) ----
+
+fn bob() -> Identity {
+    Identity::from_secret(Uuid::new_v4(), "Bob", &[9u8; 32])
+}
+
+/// Rewrites the share file: `change` edits the payload, `signer` signs it.
+fn plant(w: &testkit::World, signer: &Identity, change: impl FnOnce(&mut SharePayload)) {
+    let mut payload = decode(&fs::read(&w.file).expect("file"))
+        .expect("decode")
+        .payload;
+    change(&mut payload);
+    fs::write(&w.file, encode(&payload, signer).expect("encode")).expect("plant");
+}
+
+#[tokio::test]
+async fn a_file_an_editor_signed_that_cannot_be_sanitised_does_not_block_the_owner() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    // Valid for `accept` (listed editor, newer revision), but two items share an id.
+    plant(&w, &bob(), |p| {
+        p.revision += 1;
+        let first = p.nodes[0].clone();
+        p.nodes.push(first);
+    });
+    let planted = fs::read(&w.file).expect("file");
+
+    // An editor gets an error and the file stays.
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Extra", mounted);
+    assert!(w.sub.shares.publish_now(sub_link(&w).id).is_err());
+    assert_eq!(fs::read(&w.file).expect("file"), planted);
+
+    // The owner can still remove the editor: the file is replaced by a good one.
+    let left = w.owner.shares.editor_remove(w.link, &key).expect("remove");
+    assert!(left.is_empty());
+    let after = decode(&fs::read(&w.file).expect("file")).expect("decode");
+    assert_ne!(encode_key(&after.signer), key);
+    assert!(after.payload.editors.keys.is_empty());
+    assert!(portolano_shares::sanitize::sanitize(after.payload.nodes).is_ok());
+}
+
+#[tokio::test]
+async fn a_forged_editor_list_is_never_signed_again_by_the_owner() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    let cache = w.owner.shares.cache_path(w.link);
+    fs::remove_file(&cache).ok();
+    let mallory = Identity::from_secret(Uuid::new_v4(), "Mallory", &[5u8; 32]);
+    let entry = KeyEntry::new("Mallory", &mallory.key.verifying_key());
+    plant(&w, &mallory, |p| {
+        p.editors = EditorList {
+            version: p.editors.version + 1,
+            owner_signature: sign_editors(
+                p.share_id,
+                p.editors.version + 1,
+                std::slice::from_ref(&entry),
+                &mallory,
+            ),
+            keys: vec![entry.clone()],
+        };
+    });
+    assert!(w.owner.shares.editors(w.link).is_err());
+    let code = portolano_shares::identity::encode_public_code(&bob().public());
+    assert!(w.owner.shares.editor_add(w.link, &code).is_err());
+    let file = decode(&fs::read(&w.file).expect("file")).expect("decode");
+    assert!(file
+        .payload
+        .editors
+        .keys
+        .iter()
+        .all(|k| k.name == "Mallory"));
+}
+
+#[tokio::test]
+async fn a_file_that_keeps_changing_fails_after_two_rounds_and_is_tried_again() {
+    let w = world();
+    w.owner.shares.set_settle(Duration::from_millis(1));
+    let rounds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    fn arm(
+        shares: Arc<ShareService>,
+        path: std::path::PathBuf,
+        rounds: Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let again = Arc::clone(&shares);
+        shares.set_before_write(move || {
+            let n = rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            fs::write(&path, format!("garbage {n}")).expect("write");
+            arm(Arc::clone(&again), path.clone(), Arc::clone(&rounds));
+        });
+    }
+    arm(
+        Arc::clone(&w.owner.shares),
+        w.file.clone(),
+        Arc::clone(&rounds),
+    );
+    rename(&w.owner, "web", "web 2").expect("rename");
+    let result = w.owner.shares.auto_publish(w.link);
+    assert!(matches!(result, AutoResult::Failed), "scheduled again");
+    assert_eq!(rounds.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let summary = &summaries(&w.owner)[0];
+    assert!(summary
+        .last_error
+        .as_deref()
+        .is_some_and(|e| e.contains("keeps changing")));
+    assert!(summary.dirty);
+}
+
+/// A restarted editor whose saved base is gone (the working copy is still there).
+fn without_base(w: &testkit::World) -> AppState {
+    let id = sub_link(w).id;
+    fs::remove_file(
+        w._sub_dir
+            .path()
+            .join("shares")
+            .join(format!("{id}.portolano-share")),
+    )
+    .expect("remove cache");
+    let restarted = AppState::new(w._sub_dir.path().to_path_buf());
+    unlock(&restarted);
+    restarted
+}
+
+#[tokio::test]
+async fn a_lost_base_turns_an_item_only_in_the_file_into_a_conflict() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Mine", mounted);
+    add_folder(&w.owner, "Extra", w.team);
+    w.owner.shares.republish(w.link).expect("republish");
+    let theirs = file_revision(&w);
+
+    let restarted = without_base(&w);
+    let done = restarted
+        .shares
+        .publish_now(sub_link(&w).id)
+        .expect("publish");
+    assert_eq!(done.status, ShareStatus::Conflicts);
+    assert_eq!(done.conflicts.len(), 1);
+    assert_eq!(
+        done.conflicts[0].theirs.as_ref().map(Node::name),
+        Some("Extra")
+    );
+    assert_eq!(file_revision(&w), theirs, "nothing is written");
+    assert!(
+        find(&restarted, "Extra").is_none(),
+        "not brought back silently"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_base_with_the_file_unchanged_uses_the_file_as_base() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let base = file_revision(&w);
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Mine", mounted);
+    let restarted = without_base(&w);
+    let done = restarted
+        .shares
+        .publish_now(sub_link(&w).id)
+        .expect("publish");
+    assert_eq!((done.status, done.revision), (ShareStatus::Ok, base + 1));
+    assert!(find(&restarted, "web").is_some() && find(&restarted, "Mine").is_some());
+}
+
+#[tokio::test]
+async fn an_editor_does_not_publish_with_an_editor_list_older_than_it_knows() {
+    let w = world();
+    subscribe(&w).await;
+    let cache = w
+        ._sub_dir
+        .path()
+        .join("shares")
+        .join(format!("{}.portolano-share", sub_link(&w).id));
+    let old = fs::read(&cache).expect("cache");
+    make_editor(&w);
+    sync_sub(&w).await;
+    assert!(sub_link(&w).editors_version > 1);
+    fs::write(&cache, old).expect("older list");
+    fs::remove_file(&w.file).expect("file gone");
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "Extra", mounted);
+    assert!(w.sub.shares.publish_now(sub_link(&w).id).is_err());
+    assert!(!w.file.exists(), "nothing is written");
+}
+
+#[tokio::test]
+async fn a_file_of_a_newer_format_or_another_share_is_never_overwritten() {
+    let w = world();
+    rename(&w.owner, "web", "web 2").expect("rename");
+
+    let mut envelope: serde_json::Value =
+        serde_json::from_slice(&fs::read(&w.file).expect("file")).expect("json");
+    envelope["version"] = 99.into();
+    let newer = serde_json::to_vec(&envelope).expect("json");
+    fs::write(&w.file, &newer).expect("plant");
+    assert!(w.owner.shares.publish_now(w.link).is_err());
+    assert_eq!(fs::read(&w.file).expect("file"), newer);
+
+    fs::write(&w.file, b"").expect("reset");
+    let w2 = world();
+    let other = fs::read(&w2.file).expect("other share");
+    fs::write(&w.file, &other).expect("plant");
+    assert!(w.owner.shares.publish_now(w.link).is_err());
+    assert_eq!(fs::read(&w.file).expect("file"), other);
+}
+
+#[tokio::test]
+async fn an_edit_that_cannot_be_put_on_the_published_result_asks_to_redo_it() {
+    let w = world();
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let mounted = find(&w.sub, "Team").expect("Team").id();
+    add_folder(&w.sub, "A", mounted);
+    add_folder(&w.sub, "B", mounted);
+    w.sub.shares.publish_now(sub_link(&w).id).expect("publish");
+    // A sync reads the file back: the publication is confirmed.
+    sync_sub(&w).await;
+    w.owner.shares.sync(None).await.expect("sync");
+    let (a, b) = (
+        find(&w.owner, "A").expect("A"),
+        find(&w.owner, "B").expect("B"),
+    );
+    // The owner puts A inside B and publishes.
+    let mut moved = a.clone();
+    moved.set_parent_id(Some(b.id()));
+    edit_node(&w.owner, moved).expect("move");
+    w.owner.shares.republish(w.link).expect("republish");
+    // The editor has a change of its own, and while it is published moves B inside A.
+    add_folder(&w.sub, "X", find(&w.sub, "Team").expect("Team").id());
+    let (sub_a, sub_b) = (find(&w.sub, "A").expect("A"), find(&w.sub, "B").expect("B"));
+    let shares = Arc::clone(&w.sub.shares);
+    w.sub.shares.set_before_write(move || {
+        let mut node = sub_b.clone();
+        node.set_parent_id(Some(sub_a.id()));
+        shares
+            .with_store(|store| {
+                let remote = shares.remote_map(store.document())?;
+                shares.edit_work(store, &remote, WorkOp::Upsert(node.clone()))
+            })
+            .expect("edit meanwhile");
+    });
+    let err = w.sub.shares.publish_now(sub_link(&w).id).expect_err("redo");
+    assert!(err.message.contains("redo"));
+    // The owner's change and the editor's other change stay; the move that clashed is gone.
+    assert_eq!(
+        find(&w.sub, "A").expect("A").parent_id(),
+        Some(find(&w.sub, "B").expect("B").id())
+    );
+    assert!(find(&w.sub, "X").is_some());
+    assert_eq!(
+        find(&w.sub, "B").expect("B").parent_id(),
+        Some(find(&w.sub, "Team").expect("Team").id())
+    );
 }

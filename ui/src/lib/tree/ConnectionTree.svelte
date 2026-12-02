@@ -43,6 +43,7 @@
     planReorder,
     planStep,
     shareOf,
+    workRootIds,
     sharesUnder,
     unsubscribeSharesUnder,
     siblingIds,
@@ -65,6 +66,8 @@
   const rows = $derived(flattenTree(roots, doc.expanded, filter));
   // Subscribed folders with no usable copy have no node to show: they get a placeholder row
   // below the tree so they can still be synced, inspected or unsubscribed.
+  /** Roots of the shares the user owns or edits: nothing moves across their border. */
+  const workRoots = $derived(workRootIds(doc.shares));
   const unavailable = $derived(doc.shares.filter((s) => s.role === "subscriber" && s.rootNodeId === null));
   const focusId = $derived(
     ui.selectedId !== null && rows.some((r) => r.node.id === ui.selectedId)
@@ -269,6 +272,22 @@
     );
   }
 
+  async function publishNow(linkId: Uuid): Promise<void> {
+    // Publishing signs with the identity in the vault; a cancelled unlock is not an error.
+    if (!(await app.vault.ensureUnlocked(null))) return;
+    const result = await doc.publishNow(linkId);
+    if (!result.ok) {
+      notices.push("error", t("share.publishFailed"), `${result.error.message} (${result.error.code})`);
+      return;
+    }
+    const share = doc.shares.find((s) => s.id === linkId);
+    notices.push(
+      "info",
+      t("share.published"),
+      t("share.publishedDetail", { name: displayText(share?.name), revision: share?.revision ?? 0 }),
+    );
+  }
+
   /** What deleting `target` does, including the SSH connections that lose their jump host. */
   function deleteMessage(target: Node): string {
     const folder = target.type === "folder";
@@ -291,9 +310,10 @@
   }
 
   async function moveNode(id: Uuid, parentId: Uuid | null): Promise<string | null> {
-    const check = checkMove(doc.nodes, id, parentId, doc.remoteNodes);
+    const check = checkMove(doc.nodes, id, parentId, doc.remoteNodes, workRoots);
     if (!check.ok) {
       if (check.reason === "unchanged") return null;
+      if (check.reason === "otherShare") return t("share.otherShare");
       return check.reason === "readOnly" ? t("share.readOnly") : t("tree.moveInvalid");
     }
     // Keep today's behaviour (alphabetical placement) unless a manual order is involved: then
@@ -445,12 +465,32 @@
             // The owner of a folder publishes it; once published the folder offers an update.
             ...(share
               ? [
+                  ...(share.role === "owner"
+                    ? [
+                        {
+                          label: t("share.publishUpdate"),
+                          action: () => void publishUpdate(share.id),
+                          separatorBefore: true,
+                          icon: "upload" as const,
+                        },
+                      ]
+                    : []),
                   {
-                    label: t("share.publishUpdate"),
-                    action: () => void publishUpdate(share.id),
-                    separatorBefore: true,
+                    label: t("share.publishNow"),
+                    action: () => void publishNow(share.id),
+                    separatorBefore: share.role !== "owner",
                     icon: "upload" as const,
+                    disabled: share.conflicts.length > 0,
                   },
+                  ...(share.conflicts.length > 0
+                    ? [
+                        {
+                          label: t("share.resolveConflicts"),
+                          action: () => ui.open({ type: "shareConflicts", linkId: share.id }),
+                          icon: "warning" as const,
+                        },
+                      ]
+                    : []),
                   {
                     label: t("share.info"),
                     action: () => ui.open({ type: "shareInfo", linkId: share.id }),
@@ -683,7 +723,7 @@
   // ---- drag and drop ----
 
   function canDropOn(target: Uuid | null): boolean {
-    return draggingId !== null && checkMove(doc.nodes, draggingId, target, doc.remoteNodes).ok;
+    return draggingId !== null && checkMove(doc.nodes, draggingId, target, doc.remoteNodes, workRoots).ok;
   }
 
   function onDragStart(event: DragEvent, node: Node): void {
@@ -982,13 +1022,29 @@
               {#if shareStatusOf(node.id)}
                 {@const link = shareStatusOf(node.id)!}
                 {@const status = shareIndicator(link)}
-                <span
-                  class="share-status tone-{status.tone}"
-                  title={shareTooltip(link)}
-                  data-share-status={status.kind}
-                >
-                  <Icon name={status.icon} size={14} />
-                </span>
+                {#if status.kind === "conflicts"}
+                  <button
+                    type="button"
+                    class="share-status share-status-button tone-{status.tone}"
+                    title={shareTooltip(link)}
+                    aria-label={t("share.resolveConflicts")}
+                    data-share-status={status.kind}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      ui.open({ type: "shareConflicts", linkId: link.id });
+                    }}
+                  >
+                    <Icon name={status.icon} size={14} />
+                  </button>
+                {:else}
+                  <span
+                    class="share-status tone-{status.tone}"
+                    title={shareTooltip(link)}
+                    data-share-status={status.kind}
+                  >
+                    <Icon name={status.icon} size={14} />
+                  </span>
+                {/if}
               {:else if isRemote(doc, node.id)}
                 <span class="share-status tone-quiet" title={t("share.lockedItem")}>
                   <Icon name="lock" size={14} />
@@ -1086,6 +1142,7 @@
     node={target}
     nodes={doc.nodes}
     remote={doc.remoteNodes}
+    {workRoots}
     onmove={(parentId) => moveFromDialog(target, parentId)}
     oncancel={() => (pending = null)}
   />
@@ -1197,6 +1254,12 @@
   .share-status {
     display: inline-flex;
     flex: none;
+  }
+  .share-status-button {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
   }
   .tone-quiet {
     color: var(--text-tertiary);

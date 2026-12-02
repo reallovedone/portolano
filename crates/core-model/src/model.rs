@@ -32,8 +32,19 @@ impl Default for Document {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ShareRole {
+    /// Reads the folder; cannot change it.
     Subscriber,
+    /// Publishes the folder (works on a working copy, see the shares service).
     Owner,
+    /// Changes the folder and publishes the changes (works on a working copy).
+    Editor,
+}
+
+impl ShareRole {
+    /// Whether this role edits a working copy of the folder (owner and editor).
+    pub fn can_write(self) -> bool {
+        matches!(self, Self::Owner | Self::Editor)
+    }
 }
 
 /// Where the share file is read from.
@@ -70,6 +81,17 @@ pub struct ShareTarget {
     pub jump_host: Option<Uuid>,
 }
 
+/// RDP settings that a share never carries (they are unsafe to take from someone else) and
+/// that an owner or editor keeps for themselves, per connection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RdpLocal {
+    pub ignore_cert: bool,
+    pub allow_without_nla: bool,
+    pub share_clipboard: bool,
+    pub kerberos_kdc: Option<String>,
+}
+
 /// A shared folder this document is linked to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +122,26 @@ pub struct ShareLink {
     /// Local credential choices by source (remote) node id.
     #[serde(default)]
     pub overrides: BTreeMap<Uuid, CredentialRef>,
+    /// Local RDP settings by source node id; used for owner and editor links only.
+    #[serde(default)]
+    pub rdp_local: BTreeMap<Uuid, RdpLocal>,
+    /// An owner link shows its nodes under their own ids, so nothing keyed by node id changes
+    /// when the folder becomes a share. `true` only when those ids were taken: the link then
+    /// uses derived ids like every other role.
+    #[serde(default)]
+    pub derived_ids: bool,
+    /// Editor links: the public key (base64) of the identity the owner listed, which is who
+    /// this installation edits as.
+    #[serde(default)]
+    pub editor_key: Option<String>,
+    /// Editor links: a newer revision accepted while the working copy had changes. It is kept
+    /// apart from the base (the revision the working copy started from); `0` when none.
+    #[serde(default)]
+    pub theirs_revision: u64,
+    /// The owner took this installation off the editors while the working copy had changes that
+    /// were never published: the copy is kept until the user saves or discards it.
+    #[serde(default)]
+    pub removed_with_changes: bool,
     /// Targets the user confirmed, by source connection id.
     #[serde(default)]
     pub confirmed_targets: BTreeMap<Uuid, ShareTarget>,
@@ -151,6 +193,13 @@ impl Node {
         match self {
             Self::Folder(f) => f.sort_index = sort_index,
             Self::Connection(c) => c.sort_index = sort_index,
+        }
+    }
+
+    pub fn set_id(&mut self, id: Uuid) {
+        match self {
+            Self::Folder(f) => f.id = id,
+            Self::Connection(c) => c.id = id,
         }
     }
 
@@ -303,6 +352,26 @@ pub enum ConnectionOptions {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn share_roles_keep_their_names_and_only_writers_write() {
+        use super::ShareRole;
+        for (role, name, writes) in [
+            (ShareRole::Subscriber, "subscriber", false),
+            (ShareRole::Owner, "owner", true),
+            (ShareRole::Editor, "editor", true),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&role).expect("json"),
+                format!("\"{name}\"")
+            );
+            assert_eq!(
+                serde_json::from_str::<ShareRole>(&format!("\"{name}\"")).expect("role"),
+                role
+            );
+            assert_eq!(role.can_write(), writes);
+        }
+    }
+
     use serde_json::json;
 
     use super::*;

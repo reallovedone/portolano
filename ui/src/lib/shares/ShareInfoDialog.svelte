@@ -7,22 +7,25 @@
   import { getApp } from "../state/app";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
+  import ConfirmDialog from "../ui/ConfirmDialog.svelte";
   import Dialog from "../ui/Dialog.svelte";
   import { fadeEdges } from "../ui/fadeEdges";
   import Hint from "../ui/Hint.svelte";
   import Icon from "../ui/Icon.svelte";
+  import EditorsSection from "./EditorsSection.svelte";
   import { ERROR_MAX, displayText, hostLine } from "./display";
   import { shareIndicator } from "./status";
 
   let { linkId, onclose }: { linkId: string; onclose: () => void } = $props();
 
-  const { doc, ipc, vault, notices } = getApp();
+  const { doc, ipc, vault, notices, ui } = getApp();
 
   const share = $derived(doc.shares.find((s) => s.id === linkId));
   const status = $derived(share ? shareIndicator(share) : null);
   let busy = $state(false);
   let error = $state<string | null>(null);
   let note = $state<string | null>(null);
+  let confirmingDiscard = $state(false);
 
   const dateTime = (iso: string | null): string =>
     iso ? new Date(iso).toLocaleString() : t("share.infoNever");
@@ -51,6 +54,25 @@
     }
   }
 
+  /** Editing was withdrawn with unpublished changes: keep them as a local folder, or drop them. */
+  async function resolveRemoved(keep: boolean): Promise<void> {
+    if (!share || busy) return;
+    busy = true;
+    error = null;
+    try {
+      await (keep ? ipc.shareRemovedSave(linkId) : ipc.shareRemovedDiscard(linkId));
+      confirmingDiscard = false;
+      await doc.reload();
+      if (keep) notices.push("info", t("share.removed.saved"));
+    } catch (cause) {
+      const e = toIpcError(cause);
+      error = `${t("share.removed.failed")}: ${e.message} (${e.code})`;
+      confirmingDiscard = false;
+    } finally {
+      busy = false;
+    }
+  }
+
   async function sync(): Promise<void> {
     if (!share || busy) return;
     busy = true;
@@ -65,6 +87,27 @@
     // A failed fetch is not an IPC error: the new state and its reason show in the facts below.
     if (!doc.shares.find((s) => s.id === linkId)?.lastError) {
       notices.push("info", t("share.synced"), t("share.syncedDetail", { name: displayText(share.name) }));
+    }
+  }
+
+  async function publishNow(): Promise<void> {
+    if (!share || busy) return;
+    busy = true;
+    error = null;
+    if (!(await vault.ensureUnlocked(null))) {
+      busy = false;
+      return;
+    }
+    const result = await doc.publishNow(linkId);
+    busy = false;
+    if (!result.ok) {
+      error = `${t("share.publishFailed")}: ${result.error.message} (${result.error.code})`;
+      return;
+    }
+    const next = doc.shares.find((s) => s.id === linkId);
+    // A publication that did not go through is not an IPC error: its reason is in the facts below.
+    if (!next?.dirty) {
+      notices.push("info", t("share.published"), t("share.publishedDetail", { name: displayText(next?.name), revision: next?.revision ?? 0 }));
     }
   }
 
@@ -126,6 +169,11 @@
       {#if share.role === "subscriber"}
         <dt>{t("share.infoLastSync")}</dt>
         <dd>{dateTime(share.lastSync)}</dd>
+      {:else}
+        <dt>{t("share.infoPublishState")}</dt>
+        <dd data-share-publication={share.dirty ? "pending" : "published"}>
+          {share.dirty ? t("share.infoPending") : t("share.infoUpToDate")}
+        </dd>
       {/if}
       {#if share.lastError}
         <dt>{t("share.infoLastError")}</dt>
@@ -153,17 +201,55 @@
         <Button variant="primary" disabled={busy} onclick={confirm}>{t("share.confirm")}</Button>
       </section>
     {/if}
+
+    {#if share.conflicts.length > 0}
+      <section class="pending" aria-label={t("share.resolveConflicts")} data-share-conflicts>
+        <p>{t("share.status.conflicts")}</p>
+        <Button variant="primary" disabled={busy} onclick={() => ui.open({ type: "shareConflicts", linkId })}>
+          {t("share.resolveConflicts")}
+        </Button>
+      </section>
+    {/if}
+
+    {#if share.status === "removedWithChanges"}
+      <section class="pending" aria-label={t("share.removed.save")} data-share-removed>
+        <p>{t("share.removed.body")}</p>
+        <div class="actions">
+          <Button variant="primary" disabled={busy} onclick={() => resolveRemoved(true)}>{t("share.removed.save")}</Button>
+          <Button disabled={busy} onclick={() => (confirmingDiscard = true)}>{t("share.removed.discard")}</Button>
+        </div>
+      </section>
+    {/if}
+
+    {#if share.role === "owner"}
+      <EditorsSection {linkId} folderName={share.name} />
+    {/if}
   {/if}
 
   {#snippet footer()}
     {#if share?.role === "owner"}
       <Button disabled={busy} onclick={publish}>{t("share.publishUpdate")}</Button>
-    {:else if share}
+    {/if}
+    {#if share && share.role !== "subscriber"}
+      <Button disabled={busy || share.conflicts.length > 0} onclick={publishNow}>{t("share.publishNow")}</Button>
+    {/if}
+    {#if share && share.role !== "owner"}
       <Button disabled={busy} onclick={sync}>{t("share.syncNow")}</Button>
     {/if}
     <Button variant="primary" data-autofocus onclick={onclose}>{t("common.close")}</Button>
   {/snippet}
 </Dialog>
+
+{#if confirmingDiscard && share}
+  <ConfirmDialog
+    title={t("share.removed.discardTitle")}
+    message={t("share.removed.discardBody", { name: displayText(share.name) })}
+    confirmLabel={t("share.removed.discard")}
+    {busy}
+    onconfirm={() => resolveRemoved(false)}
+    oncancel={() => (confirmingDiscard = false)}
+  />
+{/if}
 
 <style>
   .gap {
@@ -232,6 +318,10 @@
     margin-top: var(--space-4);
     padding-top: var(--space-4);
     border-top: 1px solid var(--border-hairline);
+  }
+  .actions {
+    display: flex;
+    gap: var(--space-2);
   }
   h4 {
     font-size: var(--font-size-md);

@@ -5,6 +5,7 @@ import {
   type IpcError,
   type Node,
   type RemoteNodeInfo,
+  type ShareChoice,
   type ShareSummary,
   type Uuid,
 } from "../ipc";
@@ -147,6 +148,20 @@ export class DocumentStore {
   async republish(linkId: Uuid): Promise<Result<void>> {
     const result = await attempt(() => this.#ipc.shareRepublish(linkId));
     if (result.ok) await this.#refresh();
+    return result.ok ? { ok: true, value: undefined } : result;
+  }
+
+  /** Publishes the working copy of an owned or edited share now and reloads. */
+  async publishNow(linkId: Uuid): Promise<Result<void>> {
+    const result = await attempt(() => this.#ipc.sharePublishNow(linkId));
+    await this.#refresh();
+    return result.ok ? { ok: true, value: undefined } : result;
+  }
+
+  /** Settles the conflicts of a share (`id` of each conflict -> side), publishes and reloads. */
+  async resolveConflicts(linkId: Uuid, choices: Record<Uuid, ShareChoice>): Promise<Result<void>> {
+    const result = await attempt(() => this.#ipc.shareResolve(linkId, choices));
+    await this.#refresh();
     return result.ok ? { ok: true, value: undefined } : result;
   }
 
