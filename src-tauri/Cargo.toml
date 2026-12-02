@@ -64,10 +64,10 @@ libc = "0.2"
 # The clipboard sequence number of Windows (the same crate `arboard` uses there).
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.3"
-# Windows Hello for quick unlock (`UserConsentVerifier`; same `windows` version as Tauri's).
-windows = { version = "0.62", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# Windows Hello for quick unlock (`UserConsentVerifier`; independent of the `windows` version Tauri uses).
+windows = { version = "0.101", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
 # The async operation type of the WinRT calls (`join` waits for the answer); already in the lock.
-windows-future = "0.3"
+windows-future = "0.101"
 
 [build-dependencies]
 tauri-build.workspace = true
