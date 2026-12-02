@@ -9,6 +9,7 @@
   import { getApp } from "../state/app";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
+  import Form from "../ui/Form.svelte";
   import Hint from "../ui/Hint.svelte";
   import TextField from "../ui/TextField.svelte";
   import BackupForm from "./BackupForm.svelte";
@@ -211,7 +212,7 @@
       </div>
     {/if}
   {:else if mode === "import"}
-    <form class="form" onsubmit={runImport} novalidate>
+    <Form onsubmit={runImport} novalidate>
       <TextField
         type="password"
         label={t("share.identityImportPassword")}
@@ -223,10 +224,10 @@
         <Button onclick={leaveImport}>{t("common.cancel")}</Button>
         <Button type="submit" variant="primary" disabled={busy}>{t("share.identityImportRun")}</Button>
       </div>
-    </form>
+    </Form>
   {:else}
     <Hint>{t("share.identityNone")}</Hint>
-    <form class="form" onsubmit={create} novalidate>
+    <Form onsubmit={create} novalidate>
       <TextField label={t("share.identityName")} maxlength={100} bind:value={name} />
       <div class="row">
         <Button type="submit" variant="primary" size="compact" disabled={busy}>
@@ -234,7 +235,7 @@
         </Button>
         <Button size="compact" onclick={chooseImport}>{t("share.identityImport")}</Button>
       </div>
-    </form>
+    </Form>
   {/if}
 </section>
 
@@ -272,10 +273,4 @@
   .row {
     display: flex;
     gap: var(--space-2);
-  }
-  .form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-</style>
+  }</style>

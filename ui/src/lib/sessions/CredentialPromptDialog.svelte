@@ -17,6 +17,7 @@
   import Button from "../ui/Button.svelte";
   import Checkbox from "../ui/Checkbox.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import KindIcon from "../ui/KindIcon.svelte";
   import SegmentedControl from "../ui/SegmentedControl.svelte";
   import TextField from "../ui/TextField.svelte";
@@ -119,8 +120,12 @@
   }
 </script>
 
+{#snippet suffix()}
+  <Button size="compact" variant="plain" onclick={browseKey}>{t("common.browse")}</Button>
+{/snippet}
+
 <Dialog title={t("prompt.title")} onclose={cancel}>
-  <form id="{uid}-form" onsubmit={submit} novalidate>
+  <Form id="{uid}-form" onsubmit={submit} novalidate>
     <div class="target">
       <span class="plate"><KindIcon {kind} size={28} /></span>
       <div class="target-text">
@@ -172,10 +177,6 @@
       </div>
     {/if}
 
-    {#snippet suffix()}
-      <Button size="compact" variant="plain" onclick={browseKey}>{t("common.browse")}</Button>
-    {/snippet}
-
     {#if usesKey}
       <TextField
         id="{uid}-key"
@@ -209,7 +210,7 @@
     {#if canSave}
       <Checkbox bind:checked={save} label={t("prompt.save")} hint={t("prompt.saveHint")} />
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     <Button onclick={cancel}>{t("common.cancel")}</Button>
     <Button type="submit" variant="primary" form="{uid}-form">{t("prompt.connect")}</Button>
@@ -217,12 +218,6 @@
 </Dialog>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   .target {
     display: flex;
     align-items: center;

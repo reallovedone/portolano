@@ -8,8 +8,7 @@
   let {
     app,
     size = "md",
-    width,
-  }: { app: App; size?: "sm" | "md" | "lg"; width?: number } = $props();
+  }: { app: App; size?: "sm" | "md" | "lg" } = $props();
 
   // svelte-ignore state_referenced_locally
   provideApp(app);
@@ -18,7 +17,7 @@
   let input = $state<HTMLInputElement | undefined>();
 </script>
 
-<Dialog title="With hero" onclose={() => {}} {size} {width}>
+<Dialog title="With hero" onclose={() => {}} {size}>
   {#snippet hero()}<div data-testid="hero-strip">decoration</div>{/snippet}
   <TextField label="Query" type="search" bind:value={search} bind:input />
   <button type="button" onclick={() => input?.focus()}>focus-field</button>

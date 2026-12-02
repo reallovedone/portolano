@@ -7,8 +7,10 @@ import { createApp } from "../state/app";
 import Badge from "./Badge.svelte";
 import Banner from "./Banner.svelte";
 import Button from "./Button.svelte";
+import ButtonRow from "./ButtonRow.svelte";
 import Checkbox from "./Checkbox.svelte";
 import EmptyState from "./EmptyState.svelte";
+import Form from "./Form.svelte";
 import FormRow from "./FormRow.svelte";
 import FormSection from "./FormSection.svelte";
 import HelpDisclosure from "./HelpDisclosure.svelte";
@@ -24,6 +26,7 @@ import RadioGroup from "./RadioGroup.svelte";
 import SegmentedControl from "./SegmentedControl.svelte";
 import Select from "./Select.svelte";
 import Separator from "./Separator.svelte";
+import Slider from "./Slider.svelte";
 import Spinner from "./Spinner.svelte";
 import Switch from "./Switch.svelte";
 import TextArea from "./TextArea.svelte";
@@ -279,11 +282,11 @@ describe("Dialog", () => {
     expect(app.overlay.open).toBe(true);
   });
 
-  it("focuses the first control, traps Tab in both directions", async () => {
+  it("focuses the first field, never the X, and traps Tab in both directions", async () => {
     setup();
     const dialog = screen.getByRole("dialog", { name: "Sample" });
     const close = within(dialog).getByRole("button", { name: "Close" });
-    expect(document.activeElement).toBe(close);
+    expect(document.activeElement).toBe(within(dialog).getByLabelText("First"));
     const save = within(dialog).getByRole("button", { name: "Save" });
     save.focus();
     await fireEvent.keyDown(save, { key: "Tab" });
@@ -497,6 +500,60 @@ describe("Hint", () => {
   });
 });
 
+describe("ButtonRow", () => {
+  it("aligns and wraps through classes; other attributes pass through", () => {
+    const { container } = render(ButtonRow, { children: button("A"), align: "end", wrap: true, "data-testid": "row" });
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.classList.contains("end")).toBe(true);
+    expect(row.classList.contains("wrap")).toBe(true);
+    expect(row.getAttribute("data-testid")).toBe("row");
+  });
+
+  it("starts at the start and does not wrap by default", () => {
+    const { container } = render(ButtonRow, { children: button("A") });
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.classList.contains("start")).toBe(true);
+    expect(row.classList.contains("wrap")).toBe(false);
+  });
+});
+
+describe("Form", () => {
+  it("is a form with the passed attributes, and submits", async () => {
+    const onsubmit = vi.fn((e: SubmitEvent) => e.preventDefault());
+    const { container } = render(Form, { id: "f1", novalidate: true, onsubmit, children: button("Go") });
+    const form = container.querySelector("form") as HTMLFormElement;
+    expect(form.id).toBe("f1");
+    expect(form.noValidate).toBe(true);
+    form.requestSubmit();
+    expect(onsubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Slider", () => {
+  it("is a named range with the formatted value as text and next to it", () => {
+    render(Slider, { label: "Size", value: 13, min: 10, max: 24, format: (v: number) => `${v} px`, describedby: "h" });
+    const slider = screen.getByRole("slider", { name: "Size" }) as HTMLInputElement;
+    expect(slider.value).toBe("13");
+    expect(slider.min).toBe("10");
+    expect(slider.max).toBe("24");
+    expect(slider.getAttribute("aria-valuetext")).toBe("13 px");
+    expect(slider.getAttribute("aria-describedby")).toBe("h");
+    expect(document.querySelector("output")?.textContent).toBe("13 px");
+  });
+
+  it("reports the number while dragging (input) and on release (change)", async () => {
+    const oninput = vi.fn();
+    const onchange = vi.fn();
+    render(Slider, { label: "Size", value: 13, min: 10, max: 24, oninput, onchange });
+    const slider = screen.getByRole("slider", { name: "Size" });
+    await fireEvent.input(slider, { target: { value: "20" } });
+    expect(oninput).toHaveBeenCalledWith(20);
+    expect(onchange).not.toHaveBeenCalled();
+    await fireEvent.change(slider, { target: { value: "20" } });
+    expect(onchange).toHaveBeenCalledWith(20);
+  });
+});
+
 describe("Toolbar", () => {
   it("is a labelled toolbar; arrows, Home and End move focus between buttons", async () => {
     render(Toolbar, {
@@ -682,11 +739,6 @@ describe("Dialog hero and widths, ListRow states, Toolbar flush", () => {
     // Presets come from classes (token widths), not inline styles.
     expect(dialog.classList.contains("sm")).toBe(true);
     expect(dialog.getAttribute("style") ?? "").not.toContain("width");
-  });
-
-  it("an explicit width still overrides the preset", () => {
-    render(UiHarnessHero, { app: createApp(createMockIpc()), size: "lg", width: 500 });
-    expect(screen.getByRole("dialog").getAttribute("style")).toContain("500px");
   });
 
   it("has no hero element without the slot", () => {

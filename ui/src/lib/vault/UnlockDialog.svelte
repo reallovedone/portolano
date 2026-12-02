@@ -6,6 +6,7 @@
   import Button from "../ui/Button.svelte";
   import ChartBackdrop from "../ui/ChartBackdrop.svelte";
   import Dialog from "../ui/Dialog.svelte";
+  import Form from "../ui/Form.svelte";
   import Hint from "../ui/Hint.svelte";
   import Icon from "../ui/Icon.svelte";
   import TextField from "../ui/TextField.svelte";
@@ -117,7 +118,7 @@
       <span class="mark"><Icon name="lock" size={20} /></span>
     </div>
   {/snippet}
-  <form id="{uid}-form" onsubmit={submit} novalidate>
+  <Form id="{uid}-form" onsubmit={submit} novalidate>
     <p class="intro">{reason ? t("vault.unlockWhy", { name: reason }) : t("vault.unlockIntro")}</p>
     <TextField
       id="{uid}-pw"
@@ -136,7 +137,7 @@
         {#if quickNote}<Hint role="status">{quickNote}</Hint>{/if}
       </div>
     {/if}
-  </form>
+  </Form>
   {#snippet footer()}
     {#if allowManual && onmanual}
       <span class="manual"><Button variant="plain" onclick={manual}>{t("vault.enterManually")}</Button></span>
@@ -154,12 +155,6 @@
 </Dialog>
 
 <style>
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-
   /* Decoration stays in the dialog's hero strip, away from the field. */
   .strip {
     position: relative;

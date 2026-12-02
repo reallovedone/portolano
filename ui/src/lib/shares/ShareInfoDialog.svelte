@@ -7,6 +7,7 @@
   import { getApp } from "../state/app";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
+  import ButtonRow from "../ui/ButtonRow.svelte";
   import ConfirmDialog from "../ui/ConfirmDialog.svelte";
   import Dialog from "../ui/Dialog.svelte";
   import { fadeEdges } from "../ui/fadeEdges";
@@ -131,7 +132,7 @@
   }
 </script>
 
-<Dialog title={t("share.infoTitle", { name: displayText(share?.name) })} {onclose} width={520}>
+<Dialog title={t("share.infoTitle", { name: displayText(share?.name) })} {onclose} size="md">
   {#if !share}
     <Banner variant="warning">{t("share.infoGone")}</Banner>
   {:else}
@@ -214,10 +215,10 @@
     {#if share.status === "removedWithChanges"}
       <section class="pending" aria-label={t("share.removed.save")} data-share-removed>
         <p>{t("share.removed.body")}</p>
-        <div class="actions">
+        <ButtonRow>
           <Button variant="primary" disabled={busy} onclick={() => resolveRemoved(true)}>{t("share.removed.save")}</Button>
           <Button disabled={busy} onclick={() => (confirmingDiscard = true)}>{t("share.removed.discard")}</Button>
-        </div>
+        </ButtonRow>
       </section>
     {/if}
 
@@ -318,10 +319,6 @@
     margin-top: var(--space-4);
     padding-top: var(--space-4);
     border-top: 1px solid var(--border-hairline);
-  }
-  .actions {
-    display: flex;
-    gap: var(--space-2);
   }
   h4 {
     font-size: var(--font-size-md);
