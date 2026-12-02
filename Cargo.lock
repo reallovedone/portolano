@@ -4630,7 +4630,7 @@ dependencies = [
 name = "portolano-shares"
 version = "0.5.0-rc1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "portolano-core-model",
@@ -4648,7 +4648,7 @@ name = "portolano-vault"
 version = "0.5.0-rc1"
 dependencies = [
  "argon2",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chacha20poly1305",
  "ed25519-dalek",
  "getrandom 0.4.3",
