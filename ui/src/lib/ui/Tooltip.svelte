@@ -21,9 +21,13 @@
     children: Snippet<[string]>;
   } = $props();
 
+  /** Smallest distance kept between the bubble and the window edge, in pixels. */
+  const EDGE_GAP = 8;
+
   const uid = $props.id();
   const id = `tip-${uid}`;
   let wrap: HTMLSpanElement | undefined = $state();
+  let tip: HTMLSpanElement | undefined = $state();
   let shown = $state(false);
   let left = $state(0);
   let top = $state(0);
@@ -34,7 +38,10 @@
   function place(): void {
     if (!wrap) return;
     const rect = wrap.getBoundingClientRect();
-    left = Math.round(rect.left + rect.width / 2);
+    // The bubble is centred on the trigger; near a window edge it is moved inside, not squeezed.
+    const half = (tip?.offsetWidth ?? 0) / 2 + EDGE_GAP;
+    const centre = rect.left + rect.width / 2;
+    left = Math.round(Math.max(half, Math.min(centre, window.innerWidth - half)));
     top = Math.round(placement === "top" ? rect.top : rect.bottom);
   }
 
@@ -75,6 +82,7 @@
 >
   {@render children(id)}
   <span
+    bind:this={tip}
     {id}
     class="tip {placement}"
     class:visible
@@ -93,6 +101,8 @@
   .tip {
     position: fixed;
     z-index: var(--z-tooltip);
+    /* Own natural width, not what is left between `left` and the window edge. */
+    width: max-content;
     max-width: var(--tooltip-max-width);
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--border-hairline);

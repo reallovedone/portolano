@@ -119,6 +119,25 @@ describe("IconButton and Tooltip", () => {
     expect(tip.dataset["open"]).toBe("true");
   });
 
+  it("keeps the tooltip inside the window near its edges", async () => {
+    vi.stubGlobal("innerWidth", 500);
+    render(Tooltip, { text: "A fairly long hint", delay: 0, children: button("Target") });
+    const tip = screen.getByRole("tooltip", { hidden: true });
+    Object.defineProperty(tip, "offsetWidth", { value: 100 });
+    const wrap = screen.getByRole("button", { name: "Target" }).parentElement as HTMLElement;
+    const triggerAt = (left: number): void => {
+      wrap.getBoundingClientRect = () => ({ left, width: 20, top: 0, bottom: 20 }) as DOMRect;
+    };
+    triggerAt(480); // centre 490: a 100px bubble would run past the right edge (500)
+    await fireEvent.mouseEnter(wrap);
+    expect(tip.style.left).toBe("442px"); // 500 - 50 - 8
+    await fireEvent.mouseLeave(wrap);
+    triggerAt(0); // centre 10: and past the left edge
+    await fireEvent.mouseEnter(wrap);
+    expect(tip.style.left).toBe("58px"); // 50 + 8
+    vi.unstubAllGlobals();
+  });
+
   it("can drop the tooltip", () => {
     render(IconButton, { icon: "plus", label: "Quiet", tooltip: "" });
     expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
