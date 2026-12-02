@@ -151,16 +151,29 @@ pub struct World {
 }
 
 pub fn world() -> World {
+    build_world(true)
+}
+
+/// A world whose owner still has the first version of shared folders: the folder is a normal
+/// local one and the link has no working copy yet.
+pub fn legacy_world() -> World {
+    build_world(false)
+}
+
+fn build_world(migrate: bool) -> World {
     let owner_dir = scratch();
     let sub_dir = scratch();
     let owner = state_with_vault(owner_dir.path(), true);
     let sub = state_with_vault(sub_dir.path(), false);
     let (team, web) = team_folder(&owner);
     let file = owner_dir.path().join("team.portolano-share");
-    let published = owner
-        .shares
-        .publish(team, &file.to_string_lossy())
-        .expect("publish");
+    let path = file.to_string_lossy();
+    let published = if migrate {
+        owner.shares.publish(team, &path)
+    } else {
+        owner.shares.publish_local(team, &path)
+    }
+    .expect("publish");
     World {
         _owner_dir: owner_dir,
         _sub_dir: sub_dir,

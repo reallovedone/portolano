@@ -19,6 +19,7 @@
   import Toasts from "./lib/ui/Toasts.svelte";
   import AddRemoteFolderDialog from "./lib/shares/AddRemoteFolderDialog.svelte";
   import ShareFolderDialog from "./lib/shares/ShareFolderDialog.svelte";
+  import ConflictsDialog from "./lib/shares/ConflictsDialog.svelte";
   import ShareInfoDialog from "./lib/shares/ShareInfoDialog.svelte";
   import SettingsDialog from "./lib/settings/SettingsDialog.svelte";
   import ReleaseNotesDialog from "./lib/updates/ReleaseNotesDialog.svelte";
@@ -206,6 +207,8 @@
   <ShareFolderDialog folderId={ui.dialog.folderId} onclose={() => ui.closeDialog()} />
 {:else if ui.dialog?.type === "shareInfo"}
   <ShareInfoDialog linkId={ui.dialog.linkId} onclose={() => ui.closeDialog()} />
+{:else if ui.dialog?.type === "shareConflicts"}
+  <ConflictsDialog linkId={ui.dialog.linkId} onclose={() => ui.closeDialog()} />
 {:else if ui.dialog?.type === "addRemoteFolder"}
   <AddRemoteFolderDialog onclose={() => ui.closeDialog()} />
 {:else if ui.dialog?.type === "releaseNotes"}

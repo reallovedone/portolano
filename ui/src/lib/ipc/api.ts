@@ -18,8 +18,10 @@ import type {
   QuickUnlockInfo,
   QuitReply,
   RevealedSecret,
+  EditorInfo,
   ShareLocation,
   SharePreview,
+  ShareChoice,
   ShareSummary,
   SessionId,
   TermEvent,
@@ -69,6 +71,10 @@ export interface Ipc {
   sharePublish(folderId: Uuid, path: string): Promise<ShareSummary>;
   /** Writes a new revision of a share this installation owns. */
   shareRepublish(linkId: Uuid): Promise<ShareSummary>;
+  /** Publishes the working copy now (what the automatic publication does after a pause). */
+  sharePublishNow(linkId: Uuid): Promise<ShareSummary>;
+  /** Settles every conflict of a share (`id` of each conflict -> side) and publishes. */
+  shareResolve(linkId: Uuid, choices: Record<Uuid, ShareChoice>): Promise<ShareSummary>;
   /** Reads and verifies a share file (path or https address); nothing is mounted yet. */
   sharePreview(location: ShareLocation): Promise<SharePreview>;
   /** Mounts the previewed share under `parentId` (null = top level). */
@@ -77,6 +83,10 @@ export interface Ipc {
   shareSync(linkId: Uuid | null): Promise<ShareSummary[]>;
   /** Removes the mounted copy; the share file is not touched. */
   shareUnsubscribe(linkId: Uuid): Promise<void>;
+  /** After editing was withdrawn: keeps the unpublished changes as a new local folder. */
+  shareRemovedSave(linkId: Uuid): Promise<void>;
+  /** After editing was withdrawn: throws the unpublished changes away. */
+  shareRemovedDiscard(linkId: Uuid): Promise<void>;
   /** Credential of a node of a shared folder (stored on this machine only). */
   shareSetCredential(nodeId: Uuid, credential: CredentialRef): Promise<void>;
   /**
@@ -84,6 +94,14 @@ export interface Ipc {
    * saw; `conflict` when the share moved on since.
    */
   shareConfirmTargets(linkId: Uuid, revision: number): Promise<void>;
+  /** Who may edit a share you own (owner only: `invalid_input` otherwise). */
+  shareEditors(linkId: Uuid): Promise<EditorInfo[]>;
+  /** Reads a `portolano-id:1:…` code and says who it names; refuses your own and a listed one. */
+  shareEditorPreview(linkId: Uuid, code: string): Promise<EditorInfo>;
+  /** Adds the editor and publishes the new signed list (needs the unlocked vault). */
+  shareEditorAdd(linkId: Uuid, code: string): Promise<EditorInfo[]>;
+  /** Removes the editor with this public key and publishes the new signed list. */
+  shareEditorRemove(linkId: Uuid, key: string): Promise<EditorInfo[]>;
 
   // vault
   vaultStatus(): Promise<VaultStatus>;

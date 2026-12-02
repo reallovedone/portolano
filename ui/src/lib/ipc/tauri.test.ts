@@ -85,12 +85,20 @@ const EXPECTED_COMMANDS = [
   "identity_import",
   "share_publish",
   "share_republish",
+  "share_publish_now",
+  "share_resolve",
   "share_preview",
   "share_subscribe",
   "share_sync",
   "share_unsubscribe",
+  "share_removed_save",
+  "share_removed_discard",
   "share_set_credential",
   "share_confirm_targets",
+  "share_editors",
+  "share_editor_preview",
+  "share_editor_add",
+  "share_editor_remove",
 ];
 
 const noop = () => undefined;
@@ -179,12 +187,20 @@ describe("tauriIpc", () => {
       () => tauriIpc.identityImport("/p", "pw"),
       () => tauriIpc.sharePublish("f", "/p"),
       () => tauriIpc.shareRepublish("l"),
+      () => tauriIpc.sharePublishNow("l"),
+      () => tauriIpc.shareResolve("l", {}),
       () => tauriIpc.sharePreview({ type: "path", value: "/p" }),
       () => tauriIpc.shareSubscribe("p", null),
       () => tauriIpc.shareSync(null),
       () => tauriIpc.shareUnsubscribe("l"),
+      () => tauriIpc.shareRemovedSave("l"),
+      () => tauriIpc.shareRemovedDiscard("l"),
       () => tauriIpc.shareSetCredential("n", { type: "none" }),
       () => tauriIpc.shareConfirmTargets("l", 3),
+      () => tauriIpc.shareEditors("l"),
+      () => tauriIpc.shareEditorPreview("l", "c"),
+      () => tauriIpc.shareEditorAdd("l", "c"),
+      () => tauriIpc.shareEditorRemove("l", "k"),
     ];
     for (const run of calls) await run();
     const used = invokeMock.mock.calls.map((c) => c[0] as string);
@@ -246,6 +262,14 @@ describe("tauriIpc", () => {
     );
     await tauriIpc.shareRepublish("l");
     expect(invokeMock).toHaveBeenLastCalledWith("share_republish", { linkId: "l" }, undefined);
+    await tauriIpc.sharePublishNow("l");
+    expect(invokeMock).toHaveBeenLastCalledWith("share_publish_now", { linkId: "l" }, undefined);
+    await tauriIpc.shareResolve("l", { n: "mine" });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "share_resolve",
+      { linkId: "l", choices: { n: "mine" } },
+      undefined,
+    );
     // Errors of a share command keep their code.
     for (const code of ["read_only", "conflict"]) {
       invokeMock.mockRejectedValueOnce({ code, message: "m" });

@@ -1137,9 +1137,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -4481,7 +4481,7 @@ dependencies = [
 
 [[package]]
 name = "portolano"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "arboard",
  "block2",
@@ -4527,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-core-model"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "dirs",
  "secrecy",
@@ -4541,7 +4541,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-importers"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "csv",
  "portolano-core-model",
@@ -4555,7 +4555,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-session-rdp"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "ironrdp-cliprdr",
  "ironrdp-connector",
@@ -4589,7 +4589,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-session-term"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "dirs",
  "portable-pty",
@@ -4608,7 +4608,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-session-vnc"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "des",
  "flate2",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-shares"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4645,7 +4645,7 @@ dependencies = [
 
 [[package]]
 name = "portolano-vault"
-version = "0.4.1"
+version = "0.5.0-rc1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -6763,7 +6763,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

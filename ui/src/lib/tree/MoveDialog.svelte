@@ -11,6 +11,7 @@
     node,
     nodes,
     remote,
+    workRoots,
     onmove,
     oncancel,
   }: {
@@ -18,16 +19,18 @@
     nodes: readonly Node[];
     /** Remote (shared) nodes: they are never offered as a destination. */
     remote?: RemoteMap;
+    /** Roots of the shares the user owns or edits: nothing moves across their border. */
+    workRoots?: ReadonlySet<string>;
     /** Returns an error message to keep the dialog open, or null when done. */
     onmove: (parentId: string | null) => Promise<string | null>;
     oncancel: () => void;
   } = $props();
 
-  const targets = $derived(moveTargets(nodes, node.id, remote));
+  const targets = $derived(moveTargets(nodes, node.id, remote, workRoots));
 
   function initialChoice(): string {
     if (node.parentId !== null) return "";
-    return moveTargets(nodes, node.id, remote)[0]?.id ?? "";
+    return moveTargets(nodes, node.id, remote, workRoots)[0]?.id ?? "";
   }
   let choice = $state(initialChoice());
   let busy = $state(false);

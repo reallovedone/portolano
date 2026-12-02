@@ -251,11 +251,24 @@ async fn fetch_with(
 /// people have to be able to read a share): the private variant of the data directory is for
 /// the local cache only.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_if(path, bytes, || true).map(|_| ())
+}
+
+/// [`write_atomic`], but the rename only happens when `unchanged` still says so right before it
+/// (the caller compares the target with what it read earlier). `Ok(false)`: nothing written.
+///
+/// shortcut: the check and the rename are two steps, so a writer that lands between them is
+/// overwritten; the window is a few microseconds and the caller re-reads the file afterwards.
+pub fn write_atomic_if(
+    path: &Path,
+    bytes: &[u8],
+    unchanged: impl FnOnce() -> bool,
+) -> io::Result<bool> {
     let mut name = path.as_os_str().to_owned();
     // A random suffix: nobody can predict (or pre-create) the name in a shared directory.
     name.push(format!(".{}.tmp", uuid::Uuid::new_v4().simple()));
     let tmp = PathBuf::from(name);
-    let written = (|| -> io::Result<()> {
+    let written = (|| -> io::Result<bool> {
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -264,9 +277,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.sync_all()?;
         // Windows cannot rename a file that is still open.
         drop(file);
-        fs::rename(&tmp, path)
+        if !unchanged() {
+            return Ok(false);
+        }
+        fs::rename(&tmp, path).map(|()| true)
     })();
-    if written.is_err() {
+    if !matches!(written, Ok(true)) {
         if let Err(e) = fs::remove_file(&tmp) {
             if e.kind() != io::ErrorKind::NotFound {
                 tracing::warn!(error = %e, "could not remove a temporary file");

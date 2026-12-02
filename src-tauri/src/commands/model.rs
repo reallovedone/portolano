@@ -10,11 +10,12 @@
 //! Each mutation persists atomically (`DocumentStore`) before it returns.
 
 use portolano_core_model::{Document, DocumentStore, Node};
+use portolano_shares::view::RemoteNode;
 use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::shares::{read_only, DocumentView, DELETE_CONTAINS_SHARES};
+use crate::shares::{read_only, DocumentView, WorkOp, DELETE_CONTAINS_SHARES};
 use crate::state::AppState;
 
 /// Runs `f` on the loaded store, loading it first when needed (and mounting the cached copies
@@ -51,23 +52,47 @@ fn get(state: &AppState) -> Result<DocumentView, AppError> {
     with_store(state, |store| state.shares.document_view(store.document()))
 }
 
+/// What happens to a local node dropped into the shared nodes `target`: nothing (a share
+/// that is only read), or a refusal that explains the move between trees.
+fn into_share(target: &RemoteNode) -> AppError {
+    if target.writable {
+        AppError::invalid_input(
+            "Items cannot be moved between a shared folder and the rest of the tree.",
+        )
+    } else {
+        read_only()
+    }
+}
+
 fn upsert(state: &AppState, node: Node) -> Result<Node, AppError> {
     with_store(state, |store| {
         let remote = state.shares.remote_map(store.document())?;
-        if remote.contains_key(&node.id())
-            || node.parent_id().is_some_and(|p| remote.contains_key(&p))
-        {
-            return Err(read_only());
+        let target = remote
+            .get(&node.id())
+            .or_else(|| node.parent_id().and_then(|p| remote.get(&p)));
+        match target {
+            Some(t) if t.writable => {
+                let saved = state
+                    .shares
+                    .edit_work(store, &remote, WorkOp::Upsert(node))?;
+                saved.ok_or_else(|| AppError::internal("the saved item is missing"))
+            }
+            Some(_) => Err(read_only()),
+            None => Ok(store.upsert_node(node)?),
         }
-        Ok(store.upsert_node(node)?)
     })
 }
 
 fn delete(state: &AppState, id: Uuid) -> Result<(), AppError> {
     with_store(state, |store| {
         let doc = store.document();
-        if state.shares.remote_map(doc)?.contains_key(&id) {
-            return Err(read_only());
+        let remote = state.shares.remote_map(doc)?;
+        if let Some(node) = remote.get(&id) {
+            if !node.writable {
+                return Err(read_only());
+            }
+            state.shares.edit_work(store, &remote, WorkOp::Delete(id))?;
+            return Ok(());
         }
         if !state.shares.links_under(doc, id).is_empty() {
             return Err(AppError::new(
@@ -82,13 +107,31 @@ fn delete(state: &AppState, id: Uuid) -> Result<(), AppError> {
 fn move_to(state: &AppState, id: Uuid, new_parent_id: Option<Uuid>) -> Result<(), AppError> {
     with_store(state, |store| {
         let remote = state.shares.remote_map(store.document())?;
-        if new_parent_id.is_some_and(|p| remote.contains_key(&p)) {
-            return Err(read_only());
+        let target = new_parent_id.and_then(|p| remote.get(&p));
+        match remote.get(&id) {
+            Some(node) if node.is_root => {
+                if target.is_some() {
+                    return Err(read_only());
+                }
+                state.shares.move_mount_root(store, *node, new_parent_id)
+            }
+            Some(node) if node.writable => {
+                state.shares.edit_work(
+                    store,
+                    &remote,
+                    WorkOp::Move {
+                        id,
+                        new_parent: new_parent_id,
+                    },
+                )?;
+                Ok(())
+            }
+            Some(_) => Err(read_only()),
+            None => match target {
+                Some(t) => Err(into_share(t)),
+                None => Ok(store.move_node(id, new_parent_id)?),
+            },
         }
-        if let Some(node) = remote.get(&id) {
-            return state.shares.move_mount_root(store, *node, new_parent_id);
-        }
-        Ok(store.move_node(id, new_parent_id)?)
     })
 }
 
@@ -101,28 +144,60 @@ fn reorder_node(
 ) -> Result<(), AppError> {
     with_store(state, |store| {
         let remote = state.shares.remote_map(store.document())?;
-        if remote.contains_key(&id) || new_parent_id.is_some_and(|p| remote.contains_key(&p)) {
-            return Err(read_only());
+        let target = new_parent_id.and_then(|p| remote.get(&p));
+        match remote.get(&id) {
+            // A mount root has no place among its siblings: dropping it only changes its folder.
+            Some(node) if node.is_root && node.writable => {
+                if target.is_some() {
+                    return Err(read_only());
+                }
+                state.shares.move_mount_root(store, *node, new_parent_id)
+            }
+            Some(node) if node.writable => {
+                state.shares.edit_work(
+                    store,
+                    &remote,
+                    WorkOp::Reorder {
+                        id,
+                        new_parent: new_parent_id,
+                        before,
+                        visible_order,
+                    },
+                )?;
+                Ok(())
+            }
+            Some(_) => Err(read_only()),
+            None => {
+                if let Some(t) = target {
+                    return Err(into_share(t));
+                }
+                // Mount roots come after the local siblings: dropping next to one means "at the end".
+                let before = before.filter(|b| !remote.contains_key(b));
+                let visible_order = visible_order.map(|order| {
+                    order
+                        .into_iter()
+                        .filter(|n| !remote.contains_key(n))
+                        .collect::<Vec<_>>()
+                });
+                Ok(store.reorder(id, new_parent_id, before, visible_order.as_deref())?)
+            }
         }
-        // Mount roots come after the local siblings: dropping next to one means "at the end".
-        let before = before.filter(|b| !remote.contains_key(b));
-        let visible_order = visible_order.map(|order| {
-            order
-                .into_iter()
-                .filter(|n| !remote.contains_key(n))
-                .collect::<Vec<_>>()
-        });
-        Ok(store.reorder(id, new_parent_id, before, visible_order.as_deref())?)
     })
 }
 
 fn sort_by_name(state: &AppState, parent_id: Option<Uuid>) -> Result<(), AppError> {
     with_store(state, |store| {
         let remote = state.shares.remote_map(store.document())?;
-        if parent_id.is_some_and(|p| remote.contains_key(&p)) {
-            return Err(read_only());
+        match parent_id.and_then(|p| remote.get(&p)) {
+            Some(t) if t.writable => {
+                state
+                    .shares
+                    .edit_work(store, &remote, WorkOp::Sort(parent_id))?;
+                Ok(())
+            }
+            Some(_) => Err(read_only()),
+            None => Ok(store.sort_by_name(parent_id)?),
         }
-        Ok(store.sort_by_name(parent_id)?)
     })
 }
 
@@ -417,6 +492,48 @@ mod tests {
         assert!(view.remote_nodes.contains_key(&web));
         assert!(view.remote_nodes[&id_of(&w.sub, "Team")].is_root);
         assert_eq!(view.shares.len(), 1);
+    }
+
+    #[test]
+    fn an_owner_edits_its_share_through_the_commands() {
+        let w = world();
+        let web = id_of(&w.owner, "web");
+        let team = id_of(&w.owner, "Team");
+        let Some(Node::Connection(mut node)) =
+            with_document(&w.owner, |d| Ok(d.node(web).cloned())).expect("doc")
+        else {
+            panic!("web");
+        };
+        node.name = "web 2".into();
+        let saved = upsert(&w.owner, Node::Connection(node)).expect("upsert");
+        assert_eq!((saved.id(), saved.name()), (web, "web 2"));
+        // Not through the local document.
+        let local = with_local_document(&w.owner, |d| Ok(d.nodes.len())).expect("local");
+        assert_eq!(local, 1, "only the local shell stays");
+        // Inside the share only.
+        let Node::Connection(mut inside) = conn(5, None) else {
+            panic!("connection");
+        };
+        inside.parent_id = Some(team);
+        let added = upsert(&w.owner, Node::Connection(inside))
+            .expect("new item in the share")
+            .id();
+        assert_eq!(
+            move_to(&w.owner, added, None).expect_err("out").code,
+            ErrorCode::InvalidInput
+        );
+        sort_by_name(&w.owner, Some(team)).expect("sort");
+        delete(&w.owner, added).expect("delete");
+        assert_eq!(
+            delete(&w.owner, team).expect_err("root").code,
+            ErrorCode::InvalidInput
+        );
+        let summaries = w
+            .owner
+            .shares
+            .with_store(|s| w.owner.shares.summaries(s.document()))
+            .expect("summaries");
+        assert!(summaries[0].dirty);
     }
 
     #[tokio::test]

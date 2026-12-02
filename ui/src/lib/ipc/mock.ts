@@ -9,7 +9,7 @@ import { effectiveCredentialOf } from "../tree/model";
 import type { Ipc } from "./api";
 import { IpcError } from "./errors";
 import { MockPrompter, type MockPromptHooks } from "./mock-credentials";
-import { createMockShares } from "./mock-shares";
+import { createMockShares, editorSeedNodes } from "./mock-shares";
 import { createMockTransfer, readMockKeyFile, type MockExport } from "./mock-transfer";
 import { createMockUpdates, type MockUpdateOptions, type MockUpdates } from "./mock-updates";
 import {
@@ -499,6 +499,8 @@ export interface MockOptions {
    * be confirmed). Default `false`: no shares until one is subscribed.
    */
   shares?: boolean;
+  /** `true` adds two shares you edit: one with conflicts to resolve, one with unpublished changes. */
+  editorShares?: boolean;
   /** Canned answers of the update commands (default: up to date, no "What's new"). */
   updates?: MockUpdateOptions;
 }
@@ -560,7 +562,8 @@ export function createMockIpc(options: MockOptions = {}): MockIpc {
     options.seed === false
       ? { schemaVersion: 1, nodes: [] }
       : seedDocument(initialVault !== "notCreated");
-  const shares = createMockShares(options.shares === true);
+  if (options.editorShares === true) doc = { ...doc, nodes: [...doc.nodes, ...editorSeedNodes()] };
+  const shares = createMockShares(options.shares === true, options.editorShares === true);
   /** Local nodes and the mounted shares, as the sessions see them. */
   const allNodes = (): Document => ({ ...doc, nodes: shares.nodes(doc) });
   const readOnly = (): IpcError =>
@@ -854,12 +857,20 @@ export function createMockIpc(options: MockOptions = {}): MockIpc {
     identityImport: async (path, password) => (requireUnlocked(), shares.api.identityImport(path, password)),
     sharePublish: async (folderId, path) => (requireUnlocked(), shares.api.sharePublish(folderId, path, doc)),
     shareRepublish: async (linkId) => (requireUnlocked(), shares.api.shareRepublish(linkId)),
+    sharePublishNow: async (linkId) => (requireUnlocked(), shares.api.sharePublishNow(linkId)),
+    shareResolve: async (linkId, choices) => (requireUnlocked(), shares.api.shareResolve(linkId, choices)),
     sharePreview: shares.api.sharePreview,
     shareSubscribe: (previewId, parentId) => shares.api.shareSubscribe(previewId, parentId, doc),
     shareSync: shares.api.shareSync,
     shareUnsubscribe: shares.api.shareUnsubscribe,
+    shareRemovedSave: shares.api.shareRemovedSave,
+    shareRemovedDiscard: shares.api.shareRemovedDiscard,
     shareSetCredential: shares.api.shareSetCredential,
     shareConfirmTargets: shares.api.shareConfirmTargets,
+    shareEditors: shares.api.shareEditors,
+    shareEditorPreview: shares.api.shareEditorPreview,
+    shareEditorAdd: async (linkId, code) => (requireUnlocked(), shares.api.shareEditorAdd(linkId, code)),
+    shareEditorRemove: async (linkId, key) => (requireUnlocked(), shares.api.shareEditorRemove(linkId, key)),
     onSharesChanged: shares.onChanged,
 
     async vaultStatus() {
@@ -1083,4 +1094,5 @@ export const mockIpc: Ipc = createMockIpc({
   framebuffer: true,
   web: true,
   shares: true,
+  editorShares: true,
 });

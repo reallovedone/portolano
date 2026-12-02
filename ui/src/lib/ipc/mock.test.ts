@@ -451,12 +451,55 @@ describe("mock shared folders", () => {
     expect(view.nodes.some((n) => n.id === MOCK_SHARE_IDS.root)).toBe(false);
   });
 
+  it("resolves unpublished changes only for a share that has them", async () => {
+    const ipc = createMockIpc({ shares: true });
+    expect(await codeOf(ipc.shareRemovedSave(MOCK_SHARE_IDS.link))).toBe("not_found");
+    ipc.simulate.shareStatus(MOCK_SHARE_IDS.link, "removedWithChanges", null);
+    await ipc.shareRemovedDiscard(MOCK_SHARE_IDS.link);
+    expect((await ipc.docGet()).shares[0]?.status).toBe("ok");
+  });
+
+  it("publishes now only an owned share and resolves conflicts with a choice each", async () => {
+    const ipc = createMockIpc({ shares: true, vault: "unlocked" });
+    expect(await codeOf(ipc.sharePublishNow(MOCK_SHARE_IDS.link))).toBe("invalid_input");
+    await ipc.identityCreate("Ada");
+    const link = await ipc.sharePublish("00000000-0000-4000-8000-000000000009", "/tmp/x.portolano-share");
+    expect((await ipc.sharePublishNow(link.id)).dirty).toBe(false);
+    expect((await ipc.shareResolve(link.id, {})).status).toBe("ok");
+  });
+
   it("confirms the targets only for the revision the user saw", async () => {
     const ipc = createMockIpc({ shares: true });
     expect(await codeOf(ipc.shareConfirmTargets(MOCK_SHARE_IDS.link, 1))).toBe("conflict");
     expect((await ipc.docGet()).shares[0]?.pendingTargets).toBe(1);
     await ipc.shareConfirmTargets(MOCK_SHARE_IDS.link, 3);
     expect((await ipc.docGet()).shares[0]?.pendingTargets).toBe(0);
+  });
+
+  it("manages the editors of an owned share, owner only", async () => {
+    const ipc = createMockIpc({ shares: true, vault: "unlocked" });
+    const own = await ipc.identityCreate("Ada");
+    const link = await ipc.sharePublish("00000000-0000-4000-8000-000000000009", "/tmp/x.portolano-share");
+    const bob = "portolano-id:1:Qm9i:Ym9iLWtleQ";
+    const who = await ipc.shareEditorPreview(link.id, bob);
+    expect(who).toMatchObject({ name: "Bob", key: "Ym9iLWtleQ" });
+    expect(who.fingerprint).toMatch(/^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/);
+    // Preview changes nothing.
+    expect(await ipc.shareEditors(link.id)).toEqual([]);
+
+    expect(await ipc.shareEditorAdd(link.id, bob)).toEqual([who]);
+    expect((await ipc.docGet()).shares.find((s) => s.id === link.id)?.revision).toBe(2);
+    expect(await codeOf(ipc.shareEditorAdd(link.id, bob))).toBe("conflict");
+    expect(await codeOf(ipc.shareEditorPreview(link.id, own.publicCode))).toBe("invalid_input");
+    expect(await codeOf(ipc.shareEditorPreview(link.id, "nope"))).toBe("invalid_input");
+
+    expect(await codeOf(ipc.shareEditorRemove(link.id, "unknown"))).toBe("not_found");
+    expect(await ipc.shareEditorRemove(link.id, who.key)).toEqual([]);
+    expect((await ipc.docGet()).shares.find((s) => s.id === link.id)?.revision).toBe(3);
+
+    // Not the owner.
+    expect(await codeOf(ipc.shareEditors(MOCK_SHARE_IDS.link))).toBe("invalid_input");
+    expect(await codeOf(ipc.shareEditorAdd(MOCK_SHARE_IDS.link, bob))).toBe("invalid_input");
   });
 
   it("emits shares-changed to subscribers", () => {

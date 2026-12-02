@@ -8,7 +8,9 @@ pub mod accept;
 pub mod error;
 pub mod format;
 pub mod identity;
+pub mod merge;
 pub mod sanitize;
 pub mod view;
+pub mod work;
 
 pub use error::ShareError;
