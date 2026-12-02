@@ -479,6 +479,30 @@ describe("Ctrl+Alt+Del", () => {
     expect(keys(calls)).toEqual(SEQUENCE);
   });
 
+  it("uses a Ctrl and an Alt the user holds, and leaves them down until released", async () => {
+    const { input, calls } = setup();
+    input.keyDown(fakeKey("ControlRight"));
+    input.keyDown(fakeKey("AltLeft"));
+    input.ctrlAltDel();
+    await flushPromises();
+    expect(keys(calls)).toEqual(["ControlRight+", "AltLeft+", "Delete+", "Delete-"]);
+    expect(input.pressedKeys).toEqual(["ControlRight", "AltLeft"]);
+    input.keyUp(fakeKey("ControlRight"));
+    input.keyUp(fakeKey("AltLeft"));
+    await flushPromises();
+    expect(keys(calls).slice(-2)).toEqual(["ControlRight-", "AltLeft-"]);
+    expect(input.pressedKeys).toEqual([]);
+  });
+
+  it("presses only the modifier that is not held", async () => {
+    const { input, calls } = setup();
+    input.keyDown(fakeKey("ControlLeft"));
+    input.ctrlAltDel();
+    await flushPromises();
+    expect(keys(calls)).toEqual(["ControlLeft+", "AltLeft+", "Delete+", "Delete-", "AltLeft-"]);
+    expect(input.pressedKeys).toEqual(["ControlLeft"]);
+  });
+
   it("stays in order behind keys already queued, on a slow backend", async () => {
     const { input, calls } = setup({ delayMs: 5 });
     input.keyDown(fakeKey("KeyA"));

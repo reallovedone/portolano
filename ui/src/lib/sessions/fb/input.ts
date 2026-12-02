@@ -216,10 +216,17 @@ export class InputController {
   /**
    * Sends Ctrl+Alt+Del: Ctrl, Alt and Delete down, then up in reverse order, through the same
    * ordered queue as typed keys. It does not depend on keyboard focus or on the Mac shortcuts
-   * (those only translate real key events).
+   * (those only translate real key events). A Ctrl or Alt the user already holds (either side) is
+   * used as it is and left down: pressing it again would reset the remote state, and releasing it
+   * would cut the user's own hold short.
    */
   ctrlAltDel(): void {
-    const chord = ["ControlLeft", "AltLeft", "Delete"];
+    const held = (...codes: string[]): boolean => codes.some((c) => this.#pressed.has(c));
+    const chord = ["ControlLeft", "AltLeft", "Delete"].filter(
+      (code) =>
+        !(code === "ControlLeft" && held("ControlLeft", "ControlRight")) &&
+        !(code === "AltLeft" && held("AltLeft", "AltRight")),
+    );
     for (const code of chord) this.#push({ kind: "key", code, down: true });
     for (const code of [...chord].reverse()) this.#push({ kind: "key", code, down: false });
   }

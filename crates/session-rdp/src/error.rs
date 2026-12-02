@@ -49,11 +49,15 @@ pub enum RdpError {
 impl RdpError {
     /// Maps a network I/O failure of the active session. The raw OS text goes only to the log;
     /// the user sees a fixed message. A bare end of stream is reported as the server closing
-    /// the connection, everything else (timeout, reset, broken pipe) as a lost connection.
+    /// the connection, data that cannot be decoded as an I/O error with its own message, and
+    /// everything else (timeout, reset, broken pipe) as a lost connection.
     pub(crate) fn from_io(e: &std::io::Error) -> Self {
-        tracing::warn!(kind = ?e.kind(), "RDP connection lost: {e}");
+        tracing::warn!(kind = ?e.kind(), "RDP connection error: {e}");
         match e.kind() {
             std::io::ErrorKind::UnexpectedEof => Self::ServerClosed,
+            std::io::ErrorKind::InvalidData => {
+                Self::Io("The server sent data that could not be understood.".into())
+            }
             _ => Self::ConnectionLost,
         }
     }
@@ -234,6 +238,19 @@ mod tests {
         let eof = RdpError::from_io(&Error::new(ErrorKind::UnexpectedEof, "eof"));
         assert_eq!(eof.to_string(), "The server closed the connection.");
         assert_eq!(eof.code(), ErrorCode::Io);
+    }
+
+    #[test]
+    fn decode_failures_are_not_a_lost_connection() {
+        use std::io::{Error, ErrorKind};
+        let err = RdpError::from_io(&Error::new(ErrorKind::InvalidData, "bad pdu 0xdead"));
+        assert!(matches!(err, RdpError::Io(_)));
+        assert_eq!(err.code(), ErrorCode::Io);
+        // The raw text stays in the log.
+        assert_eq!(
+            err.to_string(),
+            "The server sent data that could not be understood."
+        );
     }
 
     #[test]

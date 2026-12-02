@@ -7,6 +7,12 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- An RDP session that receives data it cannot understand now says so, instead of reporting that the connection was lost.
+- *Ctrl+Alt+Del* on a remote desktop now works while you are holding Ctrl or Alt, and no longer leaves them stuck or cuts your own hold short.
+- Tooltips near the right or left edge of the window stay on one line and inside the window instead of wrapping.
+
 ## [0.5.0] - Unreleased
 
 ### ✨ Added
