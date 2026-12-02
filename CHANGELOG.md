@@ -7,6 +7,8 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+## [0.5.0] - Unreleased
+
 ### ✨ Added
 
 - Shared folders can now be edited by more than one person: the owner adds colleagues as editors in *Share info…* by pasting their identity code, and can remove them at any time.
@@ -135,7 +137,8 @@ First public release.
 - Light and dark themes that follow the system.
 - Apple silicon and Intel Macs, and Windows 10/11 (64-bit).
 
-[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.0-rc1...HEAD
+[0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0-rc1
 [0.4.1]: https://github.com/reallovedone/portolano/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/reallovedone/portolano/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/reallovedone/portolano/compare/v0.3.0...v0.3.1
