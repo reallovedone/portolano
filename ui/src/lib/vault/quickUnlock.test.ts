@@ -325,6 +325,6 @@ describe("Settings: quick unlock switch", () => {
   it("uses the Windows Hello name on Windows", async () => {
     setPlatform("windows");
     const { dialog } = await openSecurity();
-    expect(await within(dialog).findByRole("switch", { name: "Unlock with Windows Hello" })).toBeTruthy();
+    expect(await within(dialog).findByRole("switch", { name: "Unlock with Windows Hello (fingerprint, face or PIN)" })).toBeTruthy();
   });
 });

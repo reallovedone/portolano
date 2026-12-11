@@ -29,6 +29,16 @@ impl BiometricVerifier for SystemVerifier {
         }
     }
 
+    #[allow(deprecated)]
+    fn enrollment(&self) -> Option<Vec<u8>> {
+        // SAFETY: a fresh context used only on this thread. The domain state is filled in by a
+        // successful `canEvaluatePolicy`.
+        let context = unsafe { LAContext::new() };
+        unsafe { context.canEvaluatePolicy_error(POLICY) }.ok()?;
+        let state = unsafe { context.evaluatedPolicyDomainState() }?;
+        Some(state.to_vec())
+    }
+
     fn verify(&self, _owner: Option<isize>) -> Result<(), VerifyError> {
         // SAFETY: a fresh context; the reply block only sends on a channel (it is `Send`), and
         // the context stays alive until the reply arrived (we wait for it below).

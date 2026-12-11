@@ -402,7 +402,7 @@ export const strings = {
   "security.autoLock.30": "30 minutes",
   "security.autoLock.60": "1 hour",
   "security.quickUnlock.mac": "Unlock with Touch ID",
-  "security.quickUnlock.windows": "Unlock with Windows Hello",
+  "security.quickUnlock.windows": "Unlock with Windows Hello (fingerprint, face or PIN)",
   "security.quickUnlockHint":
     "Works while Portolano stays open, from the next time you unlock with the master password. The master password always works.",
   "security.quickUnlockInfoFailed": "Quick unlock status could not be read",
