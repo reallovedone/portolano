@@ -9,9 +9,10 @@ name: Release
 #   workflow artifacts for 14 days, nothing is published and no release is created.
 #
 # The update packages are signed with the Tauri updater key (secrets TAURI_SIGNING_PRIVATE_KEY
-# and TAURI_SIGNING_PRIVATE_KEY_PASSWORD). That key has nothing to do with Apple or Windows
-# code signing. The builds fail early without it, dry runs included, because
-# `bundle.createUpdaterArtifacts` makes `tauri build` require it.
+# and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, in the `release` environment). That key has nothing
+# to do with Apple or Windows code signing. The builds fail without it, dry runs included,
+# because `bundle.createUpdaterArtifacts` makes `tauri bundle` require it. It is given only to
+# the bundling step, never to the step that compiles (and so runs dependency build code).
 on:
   push:
     tags: ["v*"]
@@ -51,6 +52,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # the whole history, so the tag can be checked against main
+
+      # A release is built only from reviewed code: the tagged commit must be on main.
+      - name: Check that the tag is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::the tagged commit $GITHUB_SHA is not on main; tag a commit of main (see docs/RELEASING.md)"
+            exit 1
+          }
 
       - name: Compare the tag with Cargo.toml, tauri.conf.json and both package.json files
         id: check
@@ -86,6 +97,8 @@ jobs:
     needs: verify
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    # Holds the updater signing key (see docs/RELEASING.md).
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -208,8 +221,18 @@ jobs:
       # Windows: set `bundle.windows.signCommand` (or `certificateThumbprint`) in tauri.conf.json
       # and add the matching secrets in the same conditional way. See docs/RELEASING.md.
 
-      # The updater signing key is exposed to this step only. Never `echo` it or turn on
-      # `set -x` here. Tauri reads it from the environment (`.env` files are not used).
+      # Compile the UI and the app WITHOUT the signing key: this step runs third-party code
+      # (UI build tools, every `build.rs` and proc-macro of the Rust dependencies).
+      # `--locked`: the build must use exactly the dependencies in Cargo.lock.
+      - name: Build the app
+        env:
+          TARGET: ${{ matrix.target }}
+        run: pnpm exec tauri build --no-bundle --target "$TARGET" -- --locked
+
+      # The updater signing key is exposed to this step only, which runs the Tauri bundler on
+      # the binary built above (no compiling, no `beforeBuildCommand`, and no
+      # `beforeBundleCommand` is configured). Never `echo` the key or turn on `set -x` here.
+      # Tauri reads it from the environment (`.env` files are not used).
       - name: Build the installer and the signed update package
         env:
           TARGET: ${{ matrix.target }}
@@ -221,11 +244,10 @@ jobs:
           # legitimately empty only for a key generated without one, which this project does
           # not use, so both are required.
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ]; then
-            echo "::error::The repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD must both be set (updater signing key, see docs/RELEASING.md)."
+            echo "::error::The secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD must both be set in the release environment (updater signing key, see docs/RELEASING.md)."
             exit 1
           fi
-          # `--locked`: the build must use exactly the dependencies in Cargo.lock.
-          pnpm exec tauri build --target "$TARGET" --bundles "$BUNDLES" -- --locked
+          pnpm exec tauri bundle --target "$TARGET" --bundles "$BUNDLES"
 
       - name: Verify the macOS bundle (signature, architecture, minimum system)
         if: runner.os == 'macOS'
@@ -320,9 +342,9 @@ jobs:
 
       # The updater downloads `latest.json` from the release (see docs/RELEASING.md). The
       # script checks that every expected file and signature is there, and nothing else.
-      # The notes in it are the same text as the release body (the app uses them when the
-      # GitHub API is not reachable). They are read from the file into a shell variable and
-      # passed as one quoted argument; nothing is interpolated into the script.
+      # The notes in it are the same text as the release body (the app shows its own built-in
+      # CHANGELOG.md instead). They are read from the file into a shell variable and passed as
+      # one quoted argument; nothing is interpolated into the script.
       - name: Write latest.json
         env:
           VERSION: ${{ needs.verify.outputs.version }}
@@ -403,16 +425,13 @@ jobs:
             [ "$is_draft" = "true" ] || { echo "::error::release $TAG is already published; refusing to modify it"; exit 1; }
             gh release upload "$TAG" "${files[@]}" --clobber
           else
-            # The release body is shown inside the app (update dialog and "What's new"). It is
-            # the CHANGELOG.md section extracted by the `verify` job, plus a short closing
-            # paragraph for people who install for the first time. A file, never inline text.
-            # (latest.json carries the section alone and is what the app prefers.)
+            # The release body is the CHANGELOG.md section extracted by the `verify` job, plus
+            # a short closing paragraph for people who install for the first time. A file,
+            # never inline text. The app does not read it (it embeds CHANGELOG.md).
             body="release-notes/BODY.md"
             {
               cat release-notes/RELEASE_NOTES.md
-              # The app cuts the text from this marker on (it is invisible on GitHub); keep it
-              # identical to INSTALL_NOTE_MARKER in src-tauri/src/update/notes.rs.
-              printf '\n<!-- portolano:install-note -->\n\n---\n\n'
+              printf '\n---\n\n'
               printf 'First install? These builds are not signed, so macOS and Windows warn on first launch: see the Download section of the README. Check the files against `SHA256SUMS.txt`.\n'
             } > "$body"
             flags=(--draft --verify-tag --title "Portolano ${VERSION}" --notes-file "$body")

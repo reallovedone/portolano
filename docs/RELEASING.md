@@ -32,8 +32,8 @@ hand.
    git push origin vX.Y.Z
    ```
 
-5. Open the **Actions** tab and watch the *Release* run. It checks the tag against the four
-   versions, extracts the release notes from `CHANGELOG.md` (the run stops here if the
+5. Open the **Actions** tab and watch the *Release* run. It checks that the tagged commit is
+   on `main` and the tag against the four versions, extracts the release notes from `CHANGELOG.md` (the run stops here if the
    section is missing, empty, or a final version still says *Unreleased*), builds three installers in parallel (macOS Apple Silicon, macOS Intel,
    Windows x64) together with their signed update packages, writes `latest.json` and the
    checksums, and creates the draft release.
@@ -92,27 +92,23 @@ Check the result locally with `python3 .github/scripts/changelog-notes.py X.Y.Z[
 **How the notes travel.** The `verify` job extracts them into a file (`release-notes`
 artifact); `package` puts the same text in `latest.json` (`notes`); `publish` creates the
 draft with that file as the body (`--notes-file`) plus a closing paragraph for first-time
-installers (unsigned builds, checksums), which is not part of `latest.json`. The paragraph
-is preceded by the line `<!-- portolano:install-note -->` (an HTML comment, invisible on
-GitHub). The notes are only ever passed in files or as one quoted argument, never
-interpolated into a shell script. Edit the draft's text before publishing only for small
-corrections, and fix `CHANGELOG.md` too.
+installers (unsigned builds, checksums), which is not part of `latest.json`. The notes are
+only ever passed in files or as one quoted argument, never interpolated into a shell script.
+Edit the draft's text before publishing only for small corrections, and fix `CHANGELOG.md`
+too.
 
-**Where the app reads them.** The update dialog and, after an update, "What's new" use the
-`notes` of `latest.json` whenever it has any; that is the normal case and needs no request to
-GitHub. Only if the manifest has no notes does the app fall back to the body of the GitHub
-release (API request, with a size cap and a timeout), and it then cuts everything from the
-marker on, so the install paragraph never shows inside the app. A body without the marker is
-used as it is. The notes saved for the first start after an update follow the same rule. The
-marker text lives in `release.yml` and in `INSTALL_NOTE_MARKER` (`src-tauri/src/update/notes.rs`);
-a test fails if they drift apart.
+**Where the app reads them.** Nowhere on the network: the app embeds `CHANGELOG.md` when it is
+built (`src-tauri/src/update/changelog.rs`), and the update dialog, "What's new" and the
+release notes window read that copy. The release body and the `notes` of `latest.json` are
+for people reading GitHub.
 
 ## Dry run
 
 *Actions → Release → Run workflow* builds everything from the selected branch and keeps the
 installers, update packages, `latest.json` and checksums as workflow artifacts for 14 days.
 It checks that the four versions agree with each other but publishes nothing and creates no
-release. Like a tag run it needs the updater signing key secrets (see below).
+release. Like a tag run it needs the updater signing key secrets (see below), so the
+`release` environment must allow the selected branch.
 
 ## What the release contains
 
@@ -136,10 +132,16 @@ Users only need the installers; the other files are for the updater.
 Every update package is signed with a Tauri updater key pair, and the app refuses anything
 that does not verify against the **public key** compiled into it
 (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`). The **private key** lives only in
-two GitHub repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (*Settings → Secrets and variables → Actions*); the
-build step of `release.yml` is the only place that sees them, and it stops with an error if
-either is empty. Dry runs need them too.
+two GitHub secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
+of the environment `release` (*Settings → Environments → release*). Its deployment rules
+allow only the tags `v*` and the branch `main`, so a workflow run from any other branch
+cannot read them. In `release.yml` only the bundling step sees them, after the app has been
+compiled in a step without them (dependency build scripts and UI tools never run next to the
+key), and it stops with an error if either is empty. Dry runs need them too.
+
+Repository settings that go with it: a tag ruleset on `v*` (only the owner may create,
+move or delete release tags), *Immutable releases* on (published files cannot be replaced),
+and *Require actions to be pinned to a full-length commit SHA*.
 
 - This key is **unrelated to Apple or Windows code signing**. It does not remove the
   Gatekeeper or SmartScreen warnings, and it is needed even though the builds are unsigned.
