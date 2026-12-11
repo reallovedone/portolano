@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { KeyInfo } from "../../shortcuts";
-import { clipboardAction, keepForTerminal } from "./keys";
+import { clipboardAction, keepForTerminal, sanitizePaste } from "./keys";
 
 const key = (k: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key: k,
@@ -82,5 +82,12 @@ describe("keepForTerminal", () => {
 
   it("does not touch plain keys", () => {
     expect(keepForTerminal(key("w"), false)).toBe(false);
+  });
+});
+
+describe("sanitizePaste", () => {
+  it("drops escape, DEL and C1 controls but keeps tab, newline and CR", () => {
+    expect(sanitizePaste("a\x1b[201~rm -rf\x9b31m\x7f\x00b")).toBe("a[201~rm -rf31mb");
+    expect(sanitizePaste("x\ty\r\nz\n")).toBe("x\ty\r\nz\n");
   });
 });

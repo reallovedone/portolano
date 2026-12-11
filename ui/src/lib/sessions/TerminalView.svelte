@@ -22,7 +22,7 @@
   import SessionEndedBar from "./SessionEndedBar.svelte";
   import SessionState from "./SessionState.svelte";
   import KnownHosts from "./term/KnownHosts.svelte";
-  import { clipboardAction, keepForTerminal } from "./term/keys";
+  import { clipboardAction, keepForTerminal, sanitizePaste } from "./term/keys";
   import { deriveTerminalMetrics, deriveTerminalTheme, watchTheme } from "./term/theme";
   import { parseMismatch, parseMismatchHost, targetLabel } from "./target";
 
@@ -107,7 +107,7 @@
       app.notices.push("error", t("term.pasteFailed", { message: e instanceof Error ? e.message : String(e) }));
       return;
     }
-    if (text !== "") terminal.paste(text);
+    if (text !== "") terminal.paste(sanitizePaste(text));
   }
 
   /** Windows/Linux right-click: copy and deselect when there is a selection, otherwise paste. */
@@ -195,6 +195,15 @@
       clearTimeout(sizeTimer);
       sizeTimer = setTimeout(sendSize, SIZE_SETTLE_MS);
     });
+    // xterm pastes the raw clipboard text on its own `paste` event: take it over in the capture
+    // phase so the text goes through `sanitizePaste` first (and is pasted only once).
+    const onPaste = (e: ClipboardEvent): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (text !== "") terminal.paste(sanitizePaste(text));
+    };
+    container.addEventListener("paste", onPaste, true);
     terminal.attachCustomKeyEventHandler((e) => {
       const action = clipboardAction(e, isMac, terminal.hasSelection());
       if (action === null) return true;
@@ -216,6 +225,7 @@
 
     return () => {
       ready = false;
+      container.removeEventListener("paste", onPaste, true);
       observer.disconnect();
       stopTheme();
       if (fitFrame !== 0) cancelAnimationFrame(fitFrame);
