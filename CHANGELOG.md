@@ -7,22 +7,7 @@ attention when you upgrade.
 
 ## [Unreleased]
 
-### 🔒 Security
-
-- Pasting into a terminal now removes control characters from the text.
-- RDP sessions now end with an error if the server reports an empty or oversized desktop.
-- The vault now locks after the chosen idle time even when shared folders sync in the background.
-- Touch ID quick unlock stops working after fingerprints are added or removed; the master password is asked again.
-- Shared folders: a removed editor can no longer stop the owner's updates from reaching subscribers.
-- Shared folders: saved credentials are used only on hosts you confirmed, also after a connection moves to another folder or when you stop sharing. After updating, hosts in shared folders ask for confirmation once.
-
-### 🐛 Fixed
-
-- An RDP session that receives data it cannot understand now says so, instead of reporting that the connection was lost.
-- *Ctrl+Alt+Del* on a remote desktop now works while you are holding Ctrl or Alt, and no longer leaves them stuck or cuts your own hold short.
-- Tooltips near the right or left edge of the window stay on one line and inside the window instead of wrapping.
-
-## [0.5.0] - Unreleased
+## [0.5.0] - 2026-12-11
 
 ### ✨ Added
 
@@ -34,6 +19,21 @@ attention when you upgrade.
 ### 🔄 Changed
 
 - A folder you share is now kept as a shared copy: its connections keep their settings, and options such as skipping the certificate check stay on your computer only and are never published. Exporting to JSON or RDP still includes the folders you own, but not the ones you only edit or follow.
+
+### 🐛 Fixed
+
+- An RDP session that receives data it cannot understand now says so, instead of reporting that the connection was lost.
+- *Ctrl+Alt+Del* on a remote desktop now works while you are holding Ctrl or Alt, and no longer leaves them stuck or cuts your own hold short.
+- Tooltips near the right or left edge of the window stay on one line and inside the window instead of wrapping.
+
+### 🔒 Security
+
+- Pasting into a terminal now removes control characters from the text.
+- RDP sessions now end with an error if the server reports an empty or oversized desktop.
+- The vault now locks after the chosen idle time even when shared folders sync in the background.
+- Touch ID quick unlock stops working after fingerprints are added or removed; the master password is asked again.
+- Shared folders: a removed editor can no longer stop the owner's updates from reaching subscribers.
+- Shared folders: saved credentials are used only on hosts you confirmed, also after a connection moves to another folder or when you stop sharing. After updating, hosts in shared folders ask for confirmation once.
 
 ## [0.4.1] - 2026-11-26
 
@@ -152,8 +152,8 @@ First public release.
 - Light and dark themes that follow the system.
 - Apple silicon and Intel Macs, and Windows 10/11 (64-bit).
 
-[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.0-rc1...HEAD
-[0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0-rc1
+[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/reallovedone/portolano/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/reallovedone/portolano/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/reallovedone/portolano/compare/v0.3.0...v0.3.1
