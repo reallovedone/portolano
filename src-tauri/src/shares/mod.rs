@@ -31,7 +31,7 @@ use ed25519_dalek::VerifyingKey;
 use portolano_core_model::private_fs::write_private_atomic;
 use portolano_core_model::{
     AppError, Connection, ConnectionOptions, CredentialRef, Document, DocumentStore, ErrorCode,
-    ModelError, Node, OwnedShare, RdpLocal, ShareLink, ShareLocation, ShareRole,
+    ModelError, Node, OwnedShare, RdpLocal, ShareLink, ShareLocation, ShareRole, ShareTarget,
 };
 use portolano_shares::accept::{accept, first_pin, AcceptMode, Pinned, Rejection};
 use portolano_shares::format::{
@@ -43,7 +43,8 @@ use portolano_shares::identity::{
 use portolano_shares::merge::{has_cycle, merge3, merge3_lost_base, Choice, Conflict};
 use portolano_shares::sanitize::{prepare_for_publish, sanitize, SanitizeOutcome, SanitizedNodes};
 use portolano_shares::view::{
-    derive_id, merge, pending_host, shown_id, target_of, MergedView, Mount, PendingHost, RemoteNode,
+    derive_id, merge, pending_host, shown_id, targets_of, MergedView, Mount, PendingHost,
+    RemoteNode,
 };
 use portolano_shares::work::{edit, put_rdp, take_rdp, WorkError};
 use portolano_shares::ShareError;
@@ -364,8 +365,9 @@ type EditorsChange<'a> = dyn Fn(&mut Vec<KeyEntry>) -> Result<(), AppError> + 'a
 enum Target {
     Missing,
     /// A file that is not a usable share file (damaged, or a stranger's for the owner): the
-    /// publication replaces it. Holds the bytes that were seen.
-    Unusable(Vec<u8>),
+    /// publication replaces it. Holds the bytes that were seen and the highest revision a
+    /// subscriber could have pinned from it (0 when it carries no trustworthy one).
+    Unusable(Vec<u8>, u64),
     Found(Box<SignedShare>),
 }
 
@@ -1109,13 +1111,7 @@ impl ShareService {
             })
         };
         let show = |id: Uuid| if taken { derive_id(link_id, id) } else { id };
-        let targets: BTreeMap<Uuid, _> = work
-            .iter()
-            .filter_map(|n| match n {
-                Node::Connection(c) => target_of(c).map(|t| (c.id, t)),
-                Node::Folder(_) => None,
-            })
-            .collect();
+        let targets = targets_of(&work);
         store.apply_batch(|doc| {
             // Credentials were kept in the local nodes only: they become this user's own
             // choices for the share, like a subscriber's.
@@ -1414,20 +1410,8 @@ impl ShareService {
         if old == nodes && cred_changes.is_empty() && rdp_changes.is_empty() {
             return Ok(());
         }
-        let old_targets: BTreeMap<Uuid, _> = old
-            .iter()
-            .filter_map(|n| match n {
-                Node::Connection(c) => target_of(c).map(|t| (c.id, t)),
-                Node::Folder(_) => None,
-            })
-            .collect();
-        let new_targets: BTreeMap<Uuid, _> = nodes
-            .iter()
-            .filter_map(|n| match n {
-                Node::Connection(c) => target_of(c).map(|t| (c.id, t)),
-                Node::Folder(_) => None,
-            })
-            .collect();
+        let old_targets = targets_of(&old);
+        let new_targets = targets_of(&nodes);
         let kept: BTreeSet<Uuid> = nodes.iter().map(Node::id).collect();
         let name = nodes
             .iter()
@@ -1454,9 +1438,20 @@ impl ShareService {
                 }
             }
             link.confirmed_targets.retain(|id, _| kept.contains(id));
-            // Whoever edits a connection has seen its address: it is confirmed.
+            // Whoever edits a connection has seen its address: it is confirmed. A move alone
+            // (only the folders above changed) keeps a pending host pending.
             for (id, target) in &new_targets {
-                if old_targets.get(id) != Some(target) {
+                let old = old_targets.get(id);
+                if old == Some(target) {
+                    continue;
+                }
+                let moved_only = old.is_some_and(|o| {
+                    ShareTarget {
+                        ancestors: target.ancestors.clone(),
+                        ..o.clone()
+                    } == *target
+                });
+                if !moved_only || link.confirmed_targets.get(id) == old {
                     link.confirmed_targets.insert(*id, target.clone());
                 }
             }
@@ -1832,20 +1827,13 @@ impl ShareService {
                     "The shared folder changed since you looked at it: review it again.",
                 ));
             }
-            let targets: BTreeMap<Uuid, _> = {
+            let targets = {
                 let inner = self.inner()?;
                 let loaded = inner
                     .mounts
                     .get(&link_id)
                     .ok_or_else(|| AppError::not_found("This shared folder is not available."))?;
-                loaded
-                    .nodes
-                    .iter()
-                    .filter_map(|n| match n {
-                        Node::Connection(c) => target_of(c).map(|t| (c.id, t)),
-                        Node::Folder(_) => None,
-                    })
-                    .collect()
+                targets_of(&loaded.nodes)
             };
             store.apply_batch(|doc| {
                 let link = doc
@@ -1938,14 +1926,7 @@ impl ShareService {
         };
         let payload = &share.payload;
         // The user saw this share in the preview: its current targets are accepted.
-        let confirmed_targets = outcome
-            .nodes
-            .iter()
-            .filter_map(|n| match n {
-                Node::Connection(c) => target_of(c).map(|t| (c.id, t)),
-                Node::Folder(_) => None,
-            })
-            .collect();
+        let confirmed_targets = targets_of(&outcome.nodes);
         let link = ShareLink {
             id: Uuid::new_v4(),
             share_id: payload.share_id,
@@ -2562,7 +2543,7 @@ impl ShareService {
         };
         let (target, theirs_nodes) = match (target, sanitized) {
             (Target::Found(share), Some(Err(_))) if link.role == ShareRole::Owner => {
-                (Target::Unusable(share.raw), None)
+                (Target::Unusable(share.raw, 0), None)
             }
             (_, Some(Err(e))) => return Err(share_error(&e)),
             (target, Some(Ok(o))) => (target, Some(o.nodes)),
@@ -2572,7 +2553,10 @@ impl ShareService {
             (Target::Found(share), Some(nodes)) => Some((share, nodes)),
             _ => None,
         };
-        let file_revision = found.as_ref().map_or(0, |(s, _)| s.payload.revision);
+        let file_revision = match &target {
+            Target::Unusable(_, floor) => *floor,
+            _ => found.as_ref().map_or(0, |(s, _)| s.payload.revision),
+        };
         // My last publication is confirmed when the file is that very file.
         let mine_stands = unconfirmed
             && found
@@ -2743,7 +2727,7 @@ impl ShareService {
                         "The shared file is being written. It will be tried again.",
                     ));
                 }
-                return Ok(Target::Unusable(bytes));
+                return Ok(Target::Unusable(bytes, 0));
             }
         };
         let mut pinned = pinned_of(link).ok_or_else(|| {
@@ -2756,7 +2740,23 @@ impl ShareService {
                 ErrorCode::InvalidInput,
                 Rejection::WrongShare.to_string(),
             )),
-            Err(_) if link.role == ShareRole::Owner => Ok(Target::Unusable(bytes)),
+            Err(rejection) if link.role == ShareRole::Owner => {
+                // A removed editor's file may carry a revision a subscriber already pinned: when
+                // an owner-signed list still vouches for the signer, the next revision must
+                // go above it (the jump limit bounds how far it can be).
+                let floor = if matches!(
+                    rejection,
+                    Rejection::EditorsRollback | Rejection::UnknownSigner
+                ) {
+                    pinned.editors_version = 0;
+                    pinned.last_revision = link.last_revision;
+                    accept(&pinned, &share, AcceptMode::Cached)
+                        .map_or(0, |()| share.payload.revision)
+                } else {
+                    0
+                };
+                Ok(Target::Unusable(bytes, floor))
+            }
             Err(e) => Err(AppError::new(ErrorCode::InvalidInput, e.to_string())),
         }
     }
@@ -2771,7 +2771,7 @@ impl ShareService {
             Target::Found(share) => {
                 transport::read_limited(path).is_ok_and(|bytes| bytes == share.raw)
             }
-            Target::Unusable(seen) => transport::read_limited(path).is_ok_and(|b| b == *seen),
+            Target::Unusable(seen, _) => transport::read_limited(path).is_ok_and(|b| b == *seen),
         }
     }
 
@@ -3668,6 +3668,20 @@ fn with_fresh_ids(link: &ShareLink, nodes: &[Node]) -> (ShareLink, Vec<Node>) {
         .iter()
         .filter_map(|(id, r)| Some((*fresh.get(id)?, r.clone())))
         .collect();
+    link.confirmed_targets = link
+        .confirmed_targets
+        .iter()
+        .filter_map(|(id, t)| {
+            let mut t = t.clone();
+            t.jump_host = t.jump_host.and_then(|j| fresh.get(&j).copied());
+            t.ancestors = t
+                .ancestors
+                .iter()
+                .filter_map(|a| fresh.get(a).copied())
+                .collect();
+            Some((*fresh.get(id)?, t))
+        })
+        .collect();
     (link, nodes)
 }
 
@@ -3690,6 +3704,7 @@ fn restore_working_copy(
             "A folder with the same ids is already in the document.".to_owned(),
         ));
     }
+    let targets = targets_of(nodes);
     let back = |id: Uuid| ids.iter().find(|i| shown_id(link, **i) == id).copied();
     for node in &mut doc.nodes {
         if let Node::Connection(Connection {
@@ -3721,6 +3736,10 @@ fn restore_working_copy(
             Node::Folder(f) => f.credential = credential,
             Node::Connection(c) => {
                 c.credential = credential;
+                // A host nobody confirmed here must not get a credential from the old link.
+                if targets.get(&c.id) != link.confirmed_targets.get(&c.id) {
+                    c.credential = CredentialRef::None;
+                }
                 if let Some(local) = link.rdp_local.get(&c.id) {
                     put_rdp(c, local);
                 }

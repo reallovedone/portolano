@@ -2104,3 +2104,175 @@ async fn an_edit_that_cannot_be_put_on_the_published_result_asks_to_redo_it() {
         Some(find(&w.sub, "Team").expect("Team").id())
     );
 }
+
+// ---- security regressions ----
+
+#[tokio::test]
+async fn a_removed_editor_cannot_push_the_revision_above_the_owner() {
+    let w = world();
+    subscribe(&w).await;
+    let key = make_editor(&w);
+    sync_sub(&w).await;
+    let listed = decode(&fs::read(&w.file).expect("file"))
+        .expect("decode")
+        .payload
+        .editors;
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+    // The removed editor overwrites the file with the old (owner-signed) list and a far revision,
+    // before the subscriber has fetched the removal.
+    let planted = file_revision(&w) + (1 << 32) - 1;
+    plant(&w, &bob(), |p| {
+        p.editors = listed;
+        p.revision = planted;
+    });
+    assert_eq!(sync_sub(&w).await.revision, planted);
+
+    owner_publishes_rename(&w, "after");
+    assert!(file_revision(&w) > planted);
+    let synced = sync_sub(&w).await;
+    assert_eq!(synced.revision, file_revision(&w));
+    assert!(find(&w.sub, "after").is_some());
+}
+
+/// Owner tree: Team > { Prod, Misc > web }. The subscriber confirms everything and puts an
+/// override on `Prod` and on `web`; returns the shown ids of `Prod` and `Misc` and the credential.
+async fn pinned_world() -> (testkit::World, Uuid, Uuid, Uuid, CredentialRef) {
+    let w = world();
+    let prod = testkit::folder("Prod", Some(w.team));
+    let misc = testkit::folder("Misc", Some(w.team));
+    let (prod_id, misc_id) = (prod.id(), misc.id());
+    edit_node(&w.owner, prod).expect("prod");
+    edit_node(&w.owner, misc).expect("misc");
+    let Some(Node::Connection(mut c)) = find(&w.owner, "web") else {
+        panic!("connection");
+    };
+    c.parent_id = Some(misc_id);
+    edit_node(&w.owner, Node::Connection(c)).expect("move");
+    w.owner.shares.republish(w.link).expect("republish");
+    subscribe(&w).await;
+    let cred = CredentialRef::Id { id: Uuid::new_v4() };
+    let shown = |name: &str| find(&w.sub, name).expect(name).id();
+    w.sub
+        .shares
+        .set_credential(shown("Prod"), cred)
+        .expect("folder credential");
+    let web = shown("web");
+    (w, prod_id, misc_id, web, cred)
+}
+
+fn web_credential(w: &testkit::World) -> CredentialRef {
+    match find(&w.sub, "web") {
+        Some(Node::Connection(c)) => c.credential,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn moving_a_confirmed_connection_under_a_credential_folder_makes_it_pending() {
+    let (w, prod, _, _, _) = pinned_world().await;
+    assert_eq!(web_credential(&w), CredentialRef::Inherit);
+    let Some(Node::Connection(mut c)) = find(&w.owner, "web") else {
+        panic!("connection");
+    };
+    c.parent_id = Some(prod);
+    edit_node(&w.owner, Node::Connection(c)).expect("move");
+    w.owner.shares.republish(w.link).expect("republish");
+    let synced = w.sub.shares.sync(None).await.expect("sync");
+    assert_eq!(synced[0].pending_targets, 1);
+    assert_eq!(web_credential(&w), CredentialRef::None);
+}
+
+#[tokio::test]
+async fn moving_the_folder_of_a_confirmed_connection_makes_it_pending() {
+    let (w, prod, misc, _, _) = pinned_world().await;
+    let Some(Node::Folder(mut f)) = find(&w.owner, "Misc") else {
+        panic!("folder");
+    };
+    assert_eq!(f.id, misc);
+    f.parent_id = Some(prod);
+    edit_node(&w.owner, Node::Folder(f)).expect("move");
+    w.owner.shares.republish(w.link).expect("republish");
+    let synced = w.sub.shares.sync(None).await.expect("sync");
+    assert_eq!(synced[0].pending_targets, 1);
+    assert_eq!(web_credential(&w), CredentialRef::None);
+}
+
+/// An editor with a credential on `web` (whose host the owner then changes: pending) and on
+/// `db` (unchanged: confirmed). Returns the credential.
+async fn editor_with_a_pending_host() -> (testkit::World, CredentialRef) {
+    let w = world();
+    edit_node(&w.owner, testkit::ssh("db", "db.example.net", Some(w.team))).expect("db");
+    w.owner.shares.republish(w.link).expect("republish");
+    subscribe(&w).await;
+    make_editor(&w);
+    sync_sub(&w).await;
+    let cred = CredentialRef::Id { id: Uuid::new_v4() };
+    for name in ["web", "db"] {
+        let id = find(&w.sub, name).expect(name).id();
+        w.sub.shares.set_credential(id, cred).expect("credential");
+    }
+    let Some(Node::Connection(mut c)) = find(&w.owner, "web") else {
+        panic!("connection");
+    };
+    c.host = "elsewhere.example.net".into();
+    edit_node(&w.owner, Node::Connection(c)).expect("change host");
+    w.owner.shares.republish(w.link).expect("republish");
+    assert_eq!(sync_sub(&w).await.pending_targets, 1);
+    (w, cred)
+}
+
+fn local_credential(w: &testkit::World, name: &str) -> CredentialRef {
+    match find(&w.sub, name) {
+        Some(Node::Connection(c)) => c.credential,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn moving_a_pending_host_does_not_confirm_it() {
+    let (w, _) = editor_with_a_pending_host().await;
+    let team = find(&w.sub, "Team").expect("team").id();
+    edit_node(&w.sub, testkit::folder("Moved", Some(team))).expect("folder");
+    let moved = find(&w.sub, "Moved").expect("moved").id();
+    let Some(Node::Connection(mut c)) = find(&w.sub, "web") else {
+        panic!("connection");
+    };
+    c.parent_id = Some(moved);
+    edit_node(&w.sub, Node::Connection(c)).expect("move");
+    assert_eq!(sync_sub(&w).await.pending_targets, 1);
+    assert_eq!(local_credential(&w, "web"), CredentialRef::None);
+}
+
+#[tokio::test]
+async fn unsubscribing_keeps_credentials_only_on_confirmed_hosts() {
+    let (w, cred) = editor_with_a_pending_host().await;
+    w.sub
+        .shares
+        .unsubscribe(sub_link(&w).id)
+        .expect("unsubscribe");
+    assert_eq!(local_credential(&w, "web"), CredentialRef::None);
+    assert_eq!(local_credential(&w, "db"), cred);
+}
+
+#[tokio::test]
+async fn saving_a_removed_copy_keeps_credentials_only_on_confirmed_hosts() {
+    let (w, cred) = editor_with_a_pending_host().await;
+    rename(&w.sub, "db", "mine").expect("edit");
+    let key = encode_key(&bob().key.verifying_key());
+    w.owner.shares.editor_remove(w.link, &key).expect("remove");
+    assert_eq!(sync_sub(&w).await.status, ShareStatus::RemovedWithChanges);
+    w.sub.shares.removed_save(sub_link(&w).id).expect("save");
+    // The copies live next to the mounted folder, under new ids.
+    let local: Vec<_> = with_document(&w.sub, |doc| Ok(doc.nodes.clone())).expect("document");
+    let of = |name: &str| {
+        local
+            .iter()
+            .find_map(|n| match n {
+                Node::Connection(c) if c.name == name && c.id != w.web => Some(c.credential),
+                _ => None,
+            })
+            .expect(name)
+    };
+    assert_eq!(of("web"), CredentialRef::None);
+    assert_eq!(of("mine"), cred);
+}
