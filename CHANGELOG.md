@@ -9,6 +9,8 @@ attention when you upgrade.
 
 ### 🔒 Security
 
+- Pasting into a terminal now removes control characters from the text.
+- RDP sessions now end with an error if the server reports an empty or oversized desktop.
 - The vault now locks after the chosen idle time even when shared folders sync in the background.
 - Touch ID quick unlock stops working after fingerprints are added or removed; the master password is asked again.
 - Shared folders: a removed editor can no longer stop the owner's updates from reaching subscribers.

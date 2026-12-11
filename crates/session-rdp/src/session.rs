@@ -88,6 +88,9 @@ const DEFAULT_KEYBOARD_LAYOUT: u32 = 0x0409;
 /// The user may try this many credentials before the connection fails.
 const MAX_PROMPT_ATTEMPTS: u32 = 5;
 
+/// Largest desktop side accepted from the server (same bound as the requested size).
+const MAX_DESKTOP_SIDE: u16 = 8192;
+
 #[derive(Clone)]
 pub struct RdpCredentials {
     pub username: String,
@@ -490,6 +493,16 @@ fn build_config(c: &RdpConfig, width: u16, height: u16) -> Result<Config, RdpErr
         remote_application_mode: false,
         rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
     })
+}
+
+/// Rejects a server desktop size that is empty or larger than `MAX_DESKTOP_SIDE`.
+fn check_desktop_size(width: u16, height: u16) -> Result<(), RdpError> {
+    if width == 0 || height == 0 || width > MAX_DESKTOP_SIDE || height > MAX_DESKTOP_SIDE {
+        return Err(RdpError::Unsupported(format!(
+            "the server reported an unsupported desktop size ({width}x{height})"
+        )));
+    }
+    Ok(())
 }
 
 fn clamp_size(width: u16, height: u16) -> (u16, u16) {
@@ -992,6 +1005,7 @@ async fn run_inner(
         return Ok(End::Local);
     }
     let (w, h) = (result.desktop_size.width, result.desktop_size.height);
+    check_desktop_size(w, h)?;
     if !sink(FbEvent::Resize { w, h }) {
         return Ok(End::Local);
     }
@@ -1501,6 +1515,7 @@ impl Active {
         self.enable_server_pointer = enable_server_pointer;
         self.refresh_rect_support = refresh_rect_support;
         self.suppress_output_support = suppress_output_support;
+        check_desktop_size(desktop_size.width, desktop_size.height)?;
         self.image =
             DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
         self.dirty.mark_full();
@@ -1634,6 +1649,16 @@ mod tests {
         // TLS only (allow_without_nla): no NLA, whatever Kerberos config there was.
         assert_eq!(login_auth(false, false), SecurityAuth::None);
         assert_eq!(login_auth(false, true), SecurityAuth::None);
+    }
+
+    #[test]
+    fn server_desktop_size_is_bounded() {
+        assert!(check_desktop_size(1920, 1080).is_ok());
+        assert!(check_desktop_size(8192, 8192).is_ok());
+        assert!(check_desktop_size(0, 1080).is_err());
+        assert!(check_desktop_size(1920, 0).is_err());
+        assert!(check_desktop_size(8193, 1080).is_err());
+        assert!(check_desktop_size(1920, u16::MAX).is_err());
     }
 
     #[test]

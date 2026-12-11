@@ -52,3 +52,12 @@ export function keepForTerminal(e: KeyInfo, isMac: boolean): boolean {
   const action = matchShortcut(e, false);
   return action !== null && STOLEN_ON_NON_MAC.has(action);
 }
+
+// C0 controls except tab/newline/CR, and C1 controls.
+// eslint-disable-next-line no-control-regex
+const PASTE_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x80-\x9f]/g;
+
+/** Text to paste into the terminal, without control characters (tab, newline and CR are kept). */
+export function sanitizePaste(text: string): string {
+  return text.replace(PASTE_CONTROLS, "");
+}
