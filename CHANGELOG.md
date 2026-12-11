@@ -11,6 +11,8 @@ attention when you upgrade.
 
 - The vault now locks after the chosen idle time even when shared folders sync in the background.
 - Touch ID quick unlock stops working after fingerprints are added or removed; the master password is asked again.
+- Shared folders: a removed editor can no longer stop the owner's updates from reaching subscribers.
+- Shared folders: saved credentials are used only on hosts you confirmed, also after a connection moves to another folder or when you stop sharing. After updating, hosts in shared folders ask for confirmation once.
 
 ### 🐛 Fixed
 

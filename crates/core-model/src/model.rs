@@ -79,6 +79,10 @@ pub struct ShareTarget {
     /// Source id of the jump host (SSH only).
     #[serde(default)]
     pub jump_host: Option<Uuid>,
+    /// Source ids of the folders above the connection, nearest first, up to the share root:
+    /// where the connection sits decides which credential it inherits.
+    #[serde(default)]
+    pub ancestors: Vec<Uuid>,
 }
 
 /// RDP settings that a share never carries (they are unsafe to take from someone else) and

@@ -87,6 +87,7 @@ pub fn pending_host(node_id: Uuid, connection: &Connection) -> PendingHost {
 /// Where a connection sends its credential. `None` for kinds that have no host (local shell).
 /// For a web connection the URL stands in for the host, so a changed address counts as a
 /// changed target.
+/// `ancestors` is left empty: use [`targets_of`] when the tree is at hand.
 pub fn target_of(connection: &Connection) -> Option<ShareTarget> {
     let (protocol, host, domain, jump) = match &connection.options {
         ConnectionOptions::LocalShell { .. } => return None,
@@ -106,7 +107,33 @@ pub fn target_of(connection: &Connection) -> Option<ShareTarget> {
         username: connection.username.clone(),
         domain,
         jump_host: jump,
+        ancestors: Vec::new(),
     })
+}
+
+/// The target of every connection in `nodes`, including the folders above it: moving a
+/// connection (or its folder) elsewhere changes which credential it inherits, so it must be
+/// confirmed again. Unknown parents and cycles end the walk.
+pub fn targets_of(nodes: &[Node]) -> BTreeMap<Uuid, ShareTarget> {
+    let parents: BTreeMap<Uuid, Option<Uuid>> =
+        nodes.iter().map(|n| (n.id(), n.parent_id())).collect();
+    nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Connection(c) => target_of(c).map(|mut t| {
+                let mut next = c.parent_id;
+                while let Some(p) = next.filter(|p| parents.contains_key(p)) {
+                    if t.ancestors.contains(&p) {
+                        break;
+                    }
+                    t.ancestors.push(p);
+                    next = parents[&p];
+                }
+                (c.id, t)
+            }),
+            Node::Folder(_) => None,
+        })
+        .collect()
 }
 
 pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
@@ -138,6 +165,7 @@ pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
             .parent_id
             .filter(|p| local_folders.contains(p) || writable_folders.contains(p));
         let source_ids: BTreeSet<Uuid> = mount.nodes.iter().map(Node::id).collect();
+        let targets = targets_of(&mount.nodes);
         let mut unconfirmed = 0u32;
         let mut hosts = Vec::new();
         for node in &mount.nodes {
@@ -168,8 +196,11 @@ pub fn merge(local: &Document, mounts: &[Mount]) -> MergedView {
                 }
                 Node::Connection(c) => {
                     let mut c = c.clone();
-                    let confirmed = match (target_of(&c), link.confirmed_targets.get(&source_id)) {
-                        (Some(actual), Some(known)) => actual == *known,
+                    let confirmed = match (
+                        targets.get(&source_id),
+                        link.confirmed_targets.get(&source_id),
+                    ) {
+                        (Some(actual), Some(known)) => actual == known,
                         _ => false,
                     };
                     if !confirmed {
@@ -332,7 +363,7 @@ mod tests {
         };
         let mut l = link(None);
         // 2: confirmed for another host; 3: never confirmed.
-        let mut stale = target_of(web).expect("target");
+        let mut stale = targets_of(&nodes)[&web.id].clone();
         stale.host = "old.example.net".into();
         l.confirmed_targets.insert(id(2), stale);
         l.overrides.insert(id(2), CredentialRef::Id { id: id(77) });
@@ -348,12 +379,7 @@ mod tests {
     fn merge_applies_override_when_target_confirmed() {
         let nodes = remote_nodes();
         let mut l = link(None);
-        for node in &nodes {
-            if let Node::Connection(c) = node {
-                l.confirmed_targets
-                    .insert(c.id, target_of(c).expect("target"));
-            }
-        }
+        l.confirmed_targets = targets_of(&nodes);
         l.overrides.insert(id(2), CredentialRef::Id { id: id(77) });
         l.overrides.insert(id(1), CredentialRef::Id { id: id(78) });
         let view = merge(&Document::default(), &[mount(l, nodes)]);
@@ -412,12 +438,7 @@ mod tests {
         };
         let confirmed_for = |nodes: &[Node]| {
             let mut l = link(None);
-            for node in nodes {
-                if let Node::Connection(c) = node {
-                    l.confirmed_targets
-                        .insert(c.id, target_of(c).expect("target"));
-                }
-            }
+            l.confirmed_targets = targets_of(nodes);
             l
         };
         let before = vec![
