@@ -100,6 +100,9 @@ pub trait BiometricVerifier: Send + Sync {
     /// main window (Windows only, `None` elsewhere). Blocks: never call it with the vault mutex
     /// held or on the async runtime's core threads.
     fn verify(&self, owner: Option<isize>) -> Result<(), VerifyError>;
+    /// An opaque snapshot of the enrolled biometrics (changes when fingers are added or
+    /// removed), or `None` when it cannot be read. Compared byte for byte, never interpreted.
+    fn enrollment(&self) -> Option<Vec<u8>>;
 }
 
 /// What the UI needs to decide whether to show the toggle and the biometric prompt.
@@ -119,10 +122,12 @@ struct Held {
     wrap_key: SecretBox<[u8; 32]>,
     nonce: [u8; 24],
     sealed: Vec<u8>,
+    /// The biometric enrollment when the key was captured (see `BiometricVerifier::enrollment`).
+    enrollment: Vec<u8>,
 }
 
 impl Held {
-    fn seal(kek: &Kek) -> Result<Self, AppError> {
+    fn seal(kek: &Kek, enrollment: Vec<u8>) -> Result<Self, AppError> {
         let mut wrap_key = SecretBox::<[u8; 32]>::init_with_mut(|_| {});
         let mut nonce = [0u8; 24];
         if getrandom::fill(wrap_key.expose_secret_mut()).is_err()
@@ -145,6 +150,7 @@ impl Held {
             wrap_key,
             nonce,
             sealed,
+            enrollment,
         })
     }
 
@@ -171,6 +177,7 @@ impl Drop for Held {
         // `wrap_key` zeroizes itself; the rest is wiped here.
         self.nonce.zeroize();
         self.sealed.zeroize();
+        self.enrollment.zeroize();
     }
 }
 
@@ -325,7 +332,12 @@ impl QuickUnlock {
     }
 
     fn hold(&self, kek: &Kek) -> Result<(), AppError> {
-        let sealed = Held::seal(kek)?;
+        // Fail closed: without a readable enrollment the key is not held.
+        let Some(enrollment) = self.verifier.enrollment() else {
+            tracing::warn!("biometric enrollment not readable; quick unlock is not ready");
+            return Err(not_ready());
+        };
+        let sealed = Held::seal(kek, enrollment)?;
         *self.held() = Some(sealed);
         Ok(())
     }
@@ -399,7 +411,20 @@ impl QuickUnlock {
         }
         let _guard = PromptGuard(&self.prompting);
         match self.verifier.verify(owner) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // Fingers added or removed since the key was captured: password again.
+                let unchanged = self
+                    .verifier
+                    .enrollment()
+                    .is_some_and(|now| self.held().as_ref().is_some_and(|h| h.enrollment == now));
+                if unchanged {
+                    Ok(())
+                } else {
+                    tracing::warn!("biometric enrollment changed; the key was dropped");
+                    self.clear();
+                    Err(not_ready())
+                }
+            }
             Err(VerifyError::Cancelled) => Err(AppError::new(
                 ErrorCode::QuickUnlockCancelled,
                 "quick unlock was cancelled",
@@ -486,6 +511,8 @@ pub(crate) mod testing {
         pub available: AtomicBool,
         pub outcome: Mutex<Result<(), VerifyError>>,
         pub calls: AtomicUsize,
+        /// What `enrollment` reports.
+        pub enrollment: Mutex<Option<Vec<u8>>>,
         /// Runs inside `verify`, while the "system prompt" is open.
         pub during: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     }
@@ -496,6 +523,7 @@ pub(crate) mod testing {
                 available: AtomicBool::new(true),
                 outcome: Mutex::new(Ok(())),
                 calls: AtomicUsize::new(0),
+                enrollment: Mutex::new(Some(vec![1])),
                 during: Mutex::new(None),
             })
         }
@@ -517,6 +545,9 @@ pub(crate) mod testing {
                 hook();
             }
             *self.outcome.lock().expect("outcome")
+        }
+        fn enrollment(&self) -> Option<Vec<u8>> {
+            self.enrollment.lock().expect("enrollment").clone()
         }
     }
 }
@@ -554,6 +585,31 @@ mod tests {
     fn quick() -> (Arc<FakeVerifier>, QuickUnlock) {
         let fake = FakeVerifier::ok();
         (fake.clone(), QuickUnlock::new(fake))
+    }
+
+    #[test]
+    fn a_changed_enrollment_drops_the_key() {
+        let (_dir, mut vault) = vault_in_scratch();
+        let (fake, q) = quick();
+        q.unlock_with_password(&mut vault, pw("fake-master"), true)
+            .expect("unlock");
+        q.authorize(true, None).expect("same enrollment");
+        *fake.enrollment.lock().expect("enrollment") = Some(vec![2]);
+        let err = q.authorize(true, None).expect_err("enrollment changed");
+        assert_eq!(err.code, ErrorCode::QuickUnlockNotReady);
+        assert!(!q.is_held());
+    }
+
+    #[test]
+    fn an_unreadable_enrollment_at_capture_means_not_ready() {
+        let (_dir, mut vault) = vault_in_scratch();
+        let (fake, q) = quick();
+        *fake.enrollment.lock().expect("enrollment") = None;
+        q.unlock_with_password(&mut vault, pw("fake-master"), true)
+            .expect("unlock");
+        assert!(!q.is_held());
+        let err = q.authorize(true, None).expect_err("nothing held");
+        assert_eq!(err.code, ErrorCode::QuickUnlockNotReady);
     }
 
     #[test]
@@ -748,6 +804,9 @@ mod tests {
             }
             Ok(())
         }
+        fn enrollment(&self) -> Option<Vec<u8>> {
+            Some(Vec::new())
+        }
     }
 
     #[test]
@@ -817,6 +876,9 @@ mod tests {
                 let (_tx, rx) = std::sync::mpsc::channel();
                 wait_for_reply(&rx, Duration::from_millis(10), || {})
             }
+            fn enrollment(&self) -> Option<Vec<u8>> {
+                Some(Vec::new())
+            }
         }
         let (_dir, mut vault) = vault_in_scratch();
         let q = QuickUnlock::new(Arc::new(Hanging));
@@ -831,7 +893,7 @@ mod tests {
     #[test]
     fn the_held_key_is_encrypted_and_round_trips() {
         let kek = Kek::init_with_mut(|b| b.copy_from_slice(&[0xAB; 32]));
-        let held = Held::seal(&kek).expect("seal");
+        let held = Held::seal(&kek, Vec::new()).expect("seal");
         assert_eq!(held.sealed.len(), 32 + 16, "key plus the AEAD tag");
         assert!(
             !held.sealed.windows(8).any(|w| w == [0xAB; 8]),
@@ -840,11 +902,11 @@ mod tests {
         let back = held.open().expect("open");
         assert_eq!(back.expose_secret(), kek.expose_secret());
 
-        let mut tampered = Held::seal(&kek).expect("seal");
+        let mut tampered = Held::seal(&kek, Vec::new()).expect("seal");
         tampered.sealed[0] ^= 1;
         assert!(tampered.open().is_err());
-        let a = Held::seal(&kek).expect("seal");
-        let b = Held::seal(&kek).expect("seal");
+        let a = Held::seal(&kek, Vec::new()).expect("seal");
+        let b = Held::seal(&kek, Vec::new()).expect("seal");
         assert_ne!(a.sealed, b.sealed, "fresh key and nonce every time");
     }
 

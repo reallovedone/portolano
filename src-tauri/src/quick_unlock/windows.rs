@@ -88,6 +88,11 @@ impl BiometricVerifier for SystemVerifier {
         }
     }
 
+    /// Windows Hello offers no enrollment snapshot: a constant, so the check always matches.
+    fn enrollment(&self) -> Option<Vec<u8>> {
+        Some(Vec::new())
+    }
+
     fn verify(&self, owner: Option<isize>) -> Result<(), VerifyError> {
         let _apartment = Apartment::enter();
         let message = HSTRING::from(REASON);

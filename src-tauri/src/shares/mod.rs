@@ -745,7 +745,8 @@ impl ShareService {
     pub fn refresh_identity_keys(&self) {
         let keys: Option<Vec<String>> = lock_vault_mutex(&self.vault)
             .ok()
-            .and_then(|v| v.identities().ok())
+            // Passive: the periodic sync must not count as user activity.
+            .and_then(|v| v.identities_passive().ok())
             .map(|all| {
                 all.iter()
                     .filter_map(|r| VerifyingKey::from_bytes(&r.public_key).ok())
@@ -2152,8 +2153,10 @@ impl ShareService {
     ) -> Result<(Vec<u8>, IdentityRecord), AppError> {
         let (record, secret) = {
             let vault = lock_vault_mutex(&self.vault)?;
+            // Passive: sync and the automatic publishes sign in the background, and that must
+            // not keep the vault from locking.
             let record = vault
-                .identities()?
+                .identities_passive()?
                 .into_iter()
                 .find(|r| match &signer {
                     Signer::Any => true,

@@ -7,6 +7,11 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### 🔒 Security
+
+- The vault now locks after the chosen idle time even when shared folders sync in the background.
+- Touch ID quick unlock stops working after fingerprints are added or removed; the master password is asked again.
+
 ### 🐛 Fixed
 
 - An RDP session that receives data it cannot understand now says so, instead of reporting that the connection was lost.

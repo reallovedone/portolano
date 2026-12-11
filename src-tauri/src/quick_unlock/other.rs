@@ -9,6 +9,10 @@ impl BiometricVerifier for SystemVerifier {
         false
     }
 
+    fn enrollment(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     fn verify(&self, _owner: Option<isize>) -> Result<(), VerifyError> {
         Err(VerifyError::Failed)
     }

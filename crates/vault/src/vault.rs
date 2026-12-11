@@ -405,12 +405,15 @@ impl Vault {
 
     /// The signing identities (without their secret keys).
     pub fn identities(&self) -> Result<Vec<IdentityRecord>, VaultError> {
-        Ok(self
-            .unlocked()?
-            .identities
-            .iter()
-            .map(|i| i.record.clone())
-            .collect())
+        self.unlocked()?;
+        self.identities_passive()
+    }
+
+    /// Like `identities`, but does not count as activity: for background work (sync, signing
+    /// of automatic publishes), which must not keep the vault from locking.
+    pub fn identities_passive(&self) -> Result<Vec<IdentityRecord>, VaultError> {
+        let u = self.unlocked.as_ref().ok_or(VaultError::Locked)?;
+        Ok(u.identities.iter().map(|i| i.record.clone()).collect())
     }
 
     /// Stores a signing identity. The public key is derived here from `secret` (the only
@@ -456,9 +459,12 @@ impl Vault {
         Ok(record)
     }
 
-    /// The secret key of an identity, for signing. Needs an unlocked vault.
+    /// The secret key of an identity, for signing. Needs an unlocked vault. Does not count as
+    /// activity (automatic publishes sign in the background).
     pub fn identity_secret(&self, id: Uuid) -> Result<Zeroizing<[u8; 32]>, VaultError> {
-        self.unlocked()?
+        self.unlocked
+            .as_ref()
+            .ok_or(VaultError::Locked)?
             .identities
             .iter()
             .find(|i| i.record.id == id)
@@ -836,6 +842,27 @@ mod tests {
         clock.advance(10_000_000);
         assert!(!vault.tick());
         assert!(vault.is_unlocked());
+    }
+
+    #[test]
+    fn reading_identity_keys_is_not_activity() {
+        let dir = scratch();
+        let clock = ManualClock::new();
+        let mut vault = fresh(&dir).with_clock(clock.clone());
+        vault.set_auto_lock_timeout(Duration::from_secs(60));
+        vault.create(pw("fake-master")).expect("create");
+        let id = Uuid::new_v4();
+        vault.add_identity(id, "Me", &[7u8; 32]).expect("add");
+        for _ in 0..5 {
+            clock.advance(15);
+            vault.identities_passive().expect("identities");
+            vault.identity_secret(id).expect("secret");
+        }
+        assert!(vault.tick(), "background reads must not postpone the lock");
+        assert!(matches!(
+            vault.identities_passive(),
+            Err(VaultError::Locked)
+        ));
     }
 
     #[test]
