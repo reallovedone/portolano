@@ -1,19 +1,24 @@
-<!-- The welcome content: hero, one tile per connection kind, shortcut hints. Shown when no tab is
+<!-- The welcome content: hero, one tile per connection kind, recent connections, shortcut hints. Shown when no tab is
      open and inside the Home tab, so the two cannot diverge. -->
 <script lang="ts">
+  import { onMount } from "svelte";
+
   import { t } from "../i18n/strings";
   import { detectMac, shortcutLabel } from "../shortcuts";
   import { getApp } from "../state/app";
-  import { defaultParentFor } from "../tree/model";
+  import { defaultParentFor, isConnection, nodeKind } from "../tree/model";
   import ChartBackdrop from "../ui/ChartBackdrop.svelte";
   import Kbd from "../ui/Kbd.svelte";
   import KindTile from "../ui/KindTile.svelte";
+  import ListRow from "../ui/ListRow.svelte";
   import Logo from "../ui/Logo.svelte";
+  import NodeDot from "../ui/NodeDot.svelte";
+  import NodeIcon from "../ui/NodeIcon.svelte";
   import { TILE_LABEL, WELCOME_TILES, splitShortcut, type TileKind } from "./welcome";
 
   let { testid = "welcome" }: { testid?: string } = $props();
 
-  const { ui, doc } = getApp();
+  const { ui, doc, tabs } = getApp();
   const isMac = detectMac();
 
   const newKeys = splitShortcut(shortcutLabel("newConnection", isMac));
@@ -28,6 +33,22 @@
       parentId: defaultParentFor(doc.nodes, ui.selectedId, doc.remoteNodes),
       kind,
     });
+  }
+
+  onMount(() => void tabs.recent.refresh());
+
+  // Deleted connections are skipped.
+  const recent = $derived(
+    tabs.recent.ids.flatMap((id) => {
+      const node = doc.node(id);
+      return node && isConnection(node) ? [node] : [];
+    }),
+  );
+
+  function onRowKey(e: KeyboardEvent, id: string): void {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    void tabs.openConnection(id);
   }
 </script>
 
@@ -48,6 +69,29 @@
         />
       {/each}
     </div>
+    {#if recent.length > 0}
+      <section class="recent" aria-labelledby="{testid}-recent">
+        <h2 class="recent-title" id="{testid}-recent">{t("welcome.recent")}</h2>
+        <div role="list">
+          {#each recent as node (node.id)}
+            <div role="listitem">
+              <ListRow
+                role="button"
+                tabindex={0}
+                density="comfortable"
+                title={t("welcome.recentOpen", { name: node.name })}
+                onclick={() => void tabs.openConnection(node.id)}
+                onkeydown={(e) => onRowKey(e, node.id)}
+              >
+                {#snippet leading()}<NodeIcon kind={nodeKind(node)} icon={node.icon} size={20} />{/snippet}
+                <span class="recent-name">{node.name}<NodeDot color={node.color} /></span>
+                {#snippet secondary()}{node.host}{/snippet}
+              </ListRow>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
     <p class="hero-keys">
       {#each newKeys as key, i (i)}<Kbd>{key}</Kbd>{/each}
       <span>{t("welcome.newConnection")}</span>
@@ -102,6 +146,26 @@
     justify-content: center;
     gap: var(--space-2);
     margin: var(--space-4) 0 var(--space-3);
+  }
+
+  .recent {
+    width: min(100%, calc(var(--tooltip-max-width) * 1.5));
+    margin-bottom: var(--space-3);
+    text-align: left;
+  }
+
+  .recent-title {
+    margin-bottom: var(--space-1);
+    padding: 0 var(--space-2);
+    color: var(--text-tertiary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .recent-name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 
   .hero-keys {

@@ -22,6 +22,7 @@
   import ConflictsDialog from "./lib/shares/ConflictsDialog.svelte";
   import ShareInfoDialog from "./lib/shares/ShareInfoDialog.svelte";
   import SettingsDialog from "./lib/settings/SettingsDialog.svelte";
+  import HistoryDialog from "./lib/history/HistoryDialog.svelte";
   import ReleaseNotesDialog from "./lib/updates/ReleaseNotesDialog.svelte";
   import UpdateCheckDialog from "./lib/updates/UpdateCheckDialog.svelte";
   import UpdateOfferDialog from "./lib/updates/UpdateOfferDialog.svelte";
@@ -213,6 +214,8 @@
   <AddRemoteFolderDialog onclose={() => ui.closeDialog()} />
 {:else if ui.dialog?.type === "releaseNotes"}
   <ReleaseNotesDialog onclose={() => ui.closeDialog()} />
+{:else if ui.dialog?.type === "history"}
+  <HistoryDialog onclose={() => ui.closeDialog()} />
 {/if}
 
 {#if updates.whatsNew}

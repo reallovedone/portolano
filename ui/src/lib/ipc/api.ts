@@ -33,6 +33,7 @@ import type {
   WebNavAction,
   ReleaseNotesList,
   WhatsNew,
+  HistoryEntry,
 } from "./types";
 
 /**
@@ -136,6 +137,12 @@ export interface Ipc {
    * in every case the master password is the fallback.
    */
   vaultQuickUnlock(): Promise<void>;
+
+  // history
+  /** Records that the user opened the connection now. An unknown id records nothing. */
+  historyRecord(connectionId: Uuid): Promise<void>;
+  /** The openings with `fromMs <= at < toMs`, newest first. */
+  historyList(fromMs: number, toMs: number): Promise<HistoryEntry[]>;
 
   // appearance
   /** The saved appearance (theme, colour scheme, accent, density, terminal font size). */

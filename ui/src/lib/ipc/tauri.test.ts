@@ -63,6 +63,8 @@ const EXPECTED_COMMANDS = [
   "import_apply",
   "export_document",
   "read_private_key_file",
+  "history_record",
+  "history_list",
   "appearance_get",
   "appearance_set",
   "update_settings",
@@ -164,6 +166,8 @@ describe("tauriIpc", () => {
       () => tauriIpc.importApply("a", null),
       () => tauriIpc.exportDocument("json", "/p", null),
       () => tauriIpc.readPrivateKeyFile("/p"),
+      () => tauriIpc.historyRecord("c"),
+      () => tauriIpc.historyList(0, 1),
       () => tauriIpc.appearanceGet(),
       () =>
         tauriIpc.appearanceSet({ theme: "dark", scheme: "nord", accent: "teal", density: "compact", terminalFontSize: 16 }),

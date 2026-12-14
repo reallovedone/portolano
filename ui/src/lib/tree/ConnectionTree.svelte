@@ -564,6 +564,12 @@
         separatorBefore: true,
       },
       {
+        label: t("history.menu"),
+        action: () => ui.open({ type: "history" }),
+        icon: "clock",
+        separatorBefore: true,
+      },
+      {
         label: t("share.addRemote"),
         action: () => ui.open({ type: "addRemoteFolder" }),
         icon: "link",

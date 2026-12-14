@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { IpcError } from "./errors";
-import { createMockIpc, MOCK_MASTER_PASSWORD } from "./mock";
+import { createMockIpc, MOCK_IDS, MOCK_MASTER_PASSWORD } from "./mock";
 import { MOCK_SHARE_IDS } from "./mock-shares";
 import type { Connection, Node } from "./types";
 
@@ -510,5 +510,20 @@ describe("mock shared folders", () => {
     off();
     ipc.simulate.sharesChanged();
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("mock history", () => {
+  it("records a snapshot with the folder path, lists a range newest first, ignores unknown ids", async () => {
+    const ipc = createMockIpc();
+    await ipc.historyRecord(MOCK_IDS.localZsh);
+    await ipc.historyRecord(MOCK_IDS.intranet);
+    await ipc.historyRecord("no-such-id");
+    await ipc.historyRecord(MOCK_IDS.production);
+    const all = await ipc.historyList(0, Date.now() + 1);
+    expect(all.map((e) => e.name)).toEqual(["Intranet", "Local shell"]);
+    expect(all[0]).toMatchObject({ host: "intranet.example", kind: "web", folder: "Production" });
+    expect(all[1]?.folder).toBe("");
+    expect(await ipc.historyList(0, 1)).toEqual([]);
   });
 });

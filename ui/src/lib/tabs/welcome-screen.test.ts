@@ -82,6 +82,41 @@ describe("welcome screen", () => {
     await fireEvent.click(screen.getByRole("button", { name: /^Close tab: / }));
     await waitFor(() => expect(screen.getByTestId("welcome")).toBeTruthy());
   });
+
+  it("lists recently opened connections, newest first, and reopens one on click", async () => {
+    const app = await mountApp();
+    expect(within(screen.getByTestId("welcome")).queryByRole("region", { name: "Recent" })).toBeNull();
+    const shell = app.doc.nodes.find((n) => n.name === "Local shell");
+    if (!shell) throw new Error("no Local shell connection");
+    await app.tabs.openConnection(shell.id);
+    await fireEvent.click(screen.getByRole("button", { name: /^Close tab: / }));
+
+    const recent = await screen.findByRole("region", { name: "Recent" });
+    const row = within(recent).getByRole("button", { name: /Local shell/ });
+    expect((await app.ipc.historyList(0, Date.now() + 1)).map((e) => e.connectionId)).toEqual([shell.id]);
+    await fireEvent.click(row);
+    await waitFor(() => expect(app.tabs.tabs).toHaveLength(1));
+  });
+
+  it("History lists today's openings, reopens one, and moves day by day but not past today", async () => {
+    const app = await mountApp();
+    const shell = app.doc.nodes.find((n) => n.name === "Local shell");
+    if (!shell) throw new Error("no Local shell connection");
+    await app.ipc.historyRecord(shell.id);
+    app.ui.open({ type: "history" });
+
+    const list = await screen.findByTestId("history-list");
+    expect(within(list).getByRole("button", { name: /Local shell/ })).toBeTruthy();
+    const next = screen.getByRole("button", { name: "Next day" });
+    expect((next as HTMLButtonElement).disabled).toBe(true);
+
+    await fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
+    expect(await screen.findByText("No connections opened on this day")).toBeTruthy();
+    await fireEvent.click(next);
+    await fireEvent.click(await within(await screen.findByTestId("history-list")).findByRole("button", { name: /Local shell/ }));
+    await waitFor(() => expect(app.tabs.tabs).toHaveLength(1));
+    expect(app.ui.dialog).toBeNull();
+  });
 });
 
 describe("sidebar header and tab strip", () => {

@@ -7,6 +7,11 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### ✨ Added
+
+- The Home screen lists your recently opened connections: click one to connect again.
+- History (sidebar → More actions): see which connections you opened on each day, and at what time, for the last year.
+
 ## [0.5.1] - 2026-12-14
 
 ### 🐛 Fixed
