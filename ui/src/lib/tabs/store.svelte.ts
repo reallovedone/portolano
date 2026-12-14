@@ -26,6 +26,7 @@ import {
   type TabsState,
 } from "./model";
 import { liveAfter } from "./liveness";
+import { RecentConnections } from "./recent.svelte";
 import {
   DEFAULT_GEOMETRY,
   SessionBridge,
@@ -38,6 +39,8 @@ import {
 export class TabsStore {
   state = $state<TabsState>(emptyTabs);
   geometry: SessionGeometry = DEFAULT_GEOMETRY;
+  /** Connections opened most recently, for the Home screen. */
+  readonly recent: RecentConnections;
   readonly #bridges = new Map<string, SessionBridge>();
   /** Tabs whose credential is typed by hand for this session (the vault is skipped). */
   readonly #manual = new Set<string>();
@@ -50,6 +53,7 @@ export class TabsStore {
 
   constructor(ipc: Ipc, doc: DocumentStore, vault: VaultStore, notices: NoticeStore) {
     this.#ipc = ipc;
+    this.recent = new RecentConnections(ipc);
     this.#doc = doc;
     this.#vault = vault;
     this.#notices = notices;
@@ -139,6 +143,7 @@ export class TabsStore {
     const tab = newTab(crypto.randomUUID(), node.id, node.name, node.options.type);
     if (manual) this.#manual.add(tab.id);
     this.state = addTab(this.state, tab);
+    this.recent.record(node.id);
     await this.#open(tab.id);
     return tab.id;
   }

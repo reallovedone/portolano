@@ -451,6 +451,20 @@ export interface ImportPreview {
   warnings: ImportWarning[];
 }
 
+// ---- history ----
+
+/** One opening of a connection (`history.jsonl`): a snapshot taken when it was opened. */
+export interface HistoryEntry {
+  /** Milliseconds since the Unix epoch (UTC). */
+  at: number;
+  connectionId: Uuid;
+  name: string;
+  host: string;
+  kind: ConnectionOptions["type"];
+  /** Folder names from the root, joined with " / "; empty at the root. */
+  folder: string;
+}
+
 // ---- appearance ----
 
 export const THEME_CHOICES = ["system", "light", "dark"] as const;

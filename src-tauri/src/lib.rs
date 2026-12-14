@@ -3,6 +3,7 @@
 mod clipboard;
 mod commands;
 mod error;
+mod history;
 #[cfg(target_os = "macos")]
 mod menu;
 mod quick_unlock;
@@ -143,6 +144,7 @@ pub fn run() {
             // One settings store for the whole app: the update service and the commands share it.
             let settings = Arc::new(settings::SettingsStore::load(&data_dir));
             app.manage(Arc::clone(&settings));
+            app.manage(Arc::new(history::HistoryStore::load(&data_dir)));
             // The saved auto-lock time must reach the vault before the timer's first tick.
             if let Err(e) =
                 commands::vault::apply_saved_auto_lock(&app.state::<AppState>(), &settings)
@@ -210,6 +212,8 @@ pub fn run() {
             commands::keyfile::read_private_key_file,
             commands::appearance::appearance_get,
             commands::appearance::appearance_set,
+            commands::history::history_record,
+            commands::history::history_list,
             commands::update::update_settings,
             commands::update::update_set_auto_check,
             commands::update::update_set_include_prereleases,
@@ -457,6 +461,8 @@ mod tests {
             "read_private_key_file",
             "appearance_get",
             "appearance_set",
+            "history_record",
+            "history_list",
             "update_settings",
             "update_set_auto_check",
             "update_set_include_prereleases",

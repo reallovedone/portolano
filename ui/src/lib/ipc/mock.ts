@@ -32,6 +32,7 @@ import type {
   Document,
   ErrorCode,
   Folder,
+  HistoryEntry,
   KnownHostEntry,
   Node,
   QuitReply,
@@ -594,6 +595,7 @@ export function createMockIpc(options: MockOptions = {}): MockIpc {
   const menuAddRemoteHandlers = new Set<() => void>();
   const menuReleaseNotesHandlers = new Set<() => void>();
   let appearance: Appearance = { ...(options.appearance ?? DEFAULT_APPEARANCE) };
+  const history: HistoryEntry[] = [];
   const saveFailedHandlers = new Set<(notice: CredentialSaveFailed) => void>();
   const lockVault = (): void => {
     if (vaultStatus !== "unlocked") return;
@@ -939,6 +941,29 @@ export function createMockIpc(options: MockOptions = {}): MockIpc {
         throw new IpcError("invalid_input", "unsupported auto-lock time");
       }
       autoLockMinutes = minutes;
+    },
+    async historyRecord(connectionId) {
+      // Like the backend: a snapshot of the connection and its folder path; unknown ids are ignored.
+      const node = doc.nodes.find((n) => n.id === connectionId);
+      if (node?.type !== "connection") return;
+      const folders: string[] = [];
+      for (let p = node.parentId; p; ) {
+        const parent = doc.nodes.find((n) => n.id === p);
+        if (!parent || folders.length > doc.nodes.length) break;
+        folders.unshift(parent.name);
+        p = parent.parentId;
+      }
+      history.push({
+        at: Date.now(),
+        connectionId,
+        name: node.name,
+        host: node.host,
+        kind: node.options.type,
+        folder: folders.join(" / "),
+      });
+    },
+    async historyList(fromMs, toMs) {
+      return clone(history.filter((e) => e.at >= fromMs && e.at < toMs).reverse());
     },
     async appearanceGet() {
       return { ...appearance };

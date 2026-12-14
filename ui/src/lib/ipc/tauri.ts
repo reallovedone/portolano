@@ -108,6 +108,8 @@ export const tauriIpc: Ipc = {
   vaultSetQuickUnlock: (enabled) => call("vault_set_quick_unlock", { enabled }),
   vaultQuickUnlock: () => call("vault_quick_unlock"),
 
+  historyRecord: (connectionId) => call("history_record", { connectionId }),
+  historyList: (fromMs, toMs) => call("history_list", { fromMs, toMs }),
   appearanceGet: () => call("appearance_get"),
   appearanceSet: (appearance) => call("appearance_set", { appearance }),
 

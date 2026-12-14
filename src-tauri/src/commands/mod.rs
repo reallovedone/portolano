@@ -7,6 +7,7 @@
 
 pub mod appearance;
 pub mod fb;
+pub mod history;
 pub mod keyfile;
 pub mod model;
 pub mod prompt;

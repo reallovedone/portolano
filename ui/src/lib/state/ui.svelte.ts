@@ -16,6 +16,8 @@ export type Dialog =
   | { type: "settings" }
   // "Release notes": every version of the changelog, with screenshots.
   | { type: "releaseNotes" }
+  // "History…": the connections opened on one day.
+  | { type: "history" }
   // "Share…" on a local folder: publish it as a signed file.
   | { type: "shareFolder"; folderId: Uuid }
   // "Share info…": who published it, the fingerprint, the state of a share.
