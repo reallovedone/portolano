@@ -7,6 +7,8 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-14
+
 ### ✨ Added
 
 - The Home screen lists your recently opened connections: click one to connect again.
@@ -164,7 +166,8 @@ First public release.
 - Light and dark themes that follow the system.
 - Apple silicon and Intel Macs, and Windows 10/11 (64-bit).
 
-[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/reallovedone/portolano/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/reallovedone/portolano/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/reallovedone/portolano/compare/v0.4.0...v0.4.1
