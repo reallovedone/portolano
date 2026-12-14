@@ -7,6 +7,11 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+### 🐛 Fixed
+
+- When a remote desktop disconnects (for example after shutting down the remote computer), the *Disconnected* screen now offers *Close tab* next to *Reconnect*, and it no longer shows over other tabs.
+- On macOS, clicking a remote desktop makes sure ⌘C and ⌘V go to the remote computer again, so pasting from the Mac works after switching to other apps or tabs.
+
 ## [0.5.0] - 2026-12-11
 
 ### ✨ Added

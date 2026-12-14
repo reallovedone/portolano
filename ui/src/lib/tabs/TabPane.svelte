@@ -117,6 +117,10 @@
   .pane.hidden {
     visibility: hidden;
   }
+  /* The visible tab paints above the hidden ones, whatever their order in the page. */
+  .pane:not(.hidden) {
+    z-index: var(--z-pane);
+  }
 
   /* Opening and failed states: centred message over the chart decoration. */
   .state {

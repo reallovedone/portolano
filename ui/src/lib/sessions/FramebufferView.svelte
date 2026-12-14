@@ -278,7 +278,7 @@
     <canvas
       bind:this={canvas}
       class="canvas"
-      class:closed={view.phase === "closed"}
+      class:closed={view.phase === "closed" && session.visible}
       tabindex="0"
       aria-label={t("fb.canvasLabel")}
       style:cursor={view.cursor}
@@ -289,6 +289,9 @@
       }}
       onpointerdown={(e) => {
         canvas?.focus();
+        // A click on the desktop asks again for the Edit menu to leave: the backend may have put it
+        // back without the view knowing, and ⌘V would then paste nothing into the remote.
+        if (keysCaptured) keysMenu.set(holder, true, true);
         canvas?.setPointerCapture?.(e.pointerId);
         e.preventDefault();
         controller?.input.pointerButton(e);
@@ -529,7 +532,8 @@
     </SessionState>
   {/if}
 
-  {#if view.phase === "closed"}
+  <!-- Only on the visible tab: a hidden tab's panel must never reach another tab's screen. -->
+  {#if view.phase === "closed" && session.visible}
     <SessionState
       role="alert"
       icon="unplug"
@@ -540,6 +544,7 @@
       {#if view.closedReason}<FingerprintBlock value={t("fb.closedReason", { reason: view.closedReason })} />{/if}
       {#snippet actions()}
         <Button variant="primary" onclick={() => session.retry()}>{t("fb.reconnect")}</Button>
+        <Button onclick={() => void app.tabs.close(session.tabId)}>{t("prompt.closeTab")}</Button>
       {/snippet}
     </SessionState>
   {/if}
