@@ -432,6 +432,21 @@ describe("FramebufferView", () => {
     expect(session.retry).toHaveBeenCalledTimes(1);
   });
 
+  it("offers to close the tab when closed, and hides the closed state on a hidden tab", async () => {
+    const { ipc } = recordingIpc();
+    const session = mount(ipc);
+    const close = vi.spyOn(session.app.tabs, "close").mockResolvedValue(undefined);
+    session.bridge.emit({ type: "resize", w: 800, h: 600 });
+    session.bridge.emit({ type: "closed", reason: "server initiated disconnect" });
+    expect(await screen.findByText("Disconnected")).toBeTruthy();
+    session.state.visible = false;
+    await waitFor(() => expect(screen.queryByText("Disconnected")).toBeNull());
+    expect(canvasOf().classList.contains("closed")).toBe(false);
+    session.state.visible = true;
+    await fireEvent.click(await screen.findByRole("button", { name: "Close tab" }));
+    expect(close).toHaveBeenCalledWith("tab-1");
+  });
+
   it("hands backend errors to the shell (failed tab with retry)", async () => {
     const { ipc } = recordingIpc();
     const session = mount(ipc);

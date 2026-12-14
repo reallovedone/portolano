@@ -121,6 +121,7 @@ const SHARED_TOKENS = [
   "control-h-regular",
   "control-h-large",
   "z-base",
+  "z-pane",
   "z-splitter",
   "z-sticky",
   "z-dropdown",

@@ -254,6 +254,7 @@
 
   /* ---- Layers ----------------------------------------------------------- */
   --z-base: 0;
+  --z-pane: 1; /* the visible tab above the hidden ones */
   --z-splitter: 5;
   --z-sticky: 10;
   --z-dropdown: 50;
