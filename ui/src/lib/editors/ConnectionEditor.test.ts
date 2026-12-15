@@ -70,9 +70,23 @@ describe("ConnectionEditor starting kind", () => {
     cleanup();
     const rdp = await open(null, "rdp");
     expect(checkedKind(rdp)).toBe("rdp");
-    expect(within(rdp).getByLabelText("Width")).toBeTruthy();
+    expect(within(rdp).getByLabelText("Resolution")).toBeTruthy();
     cleanup();
     expect(checkedKind(await open(null, "localShell"))).toBe("localShell");
+  });
+
+  it("offers ready-made RDP sizes that fill width and height", async () => {
+    const rdp = await open(null, "rdp");
+    const size = within(rdp).getByLabelText("Resolution") as HTMLSelectElement;
+    expect(size.value).toBe("fit");
+    expect(within(rdp).queryByLabelText("Width")).toBeNull();
+    await fireEvent.change(size, { target: { value: "1920x1080" } });
+    expect((within(rdp).getByLabelText("Width") as HTMLInputElement).value).toBe("1920");
+    expect((within(rdp).getByLabelText("Height") as HTMLInputElement).value).toBe("1080");
+    await fireEvent.change(size, { target: { value: "custom" } });
+    expect((within(rdp).getByLabelText("Width") as HTMLInputElement).value).toBe("1920");
+    await fireEvent.change(size, { target: { value: "fit" } });
+    expect(within(rdp).queryByLabelText("Width")).toBeNull();
   });
 
   it("ignores the requested kind when editing an existing connection", async () => {

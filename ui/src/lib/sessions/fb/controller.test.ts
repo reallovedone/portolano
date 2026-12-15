@@ -353,6 +353,29 @@ describe("resize requests", () => {
     await flushPromises();
     expect(calls.filter((c) => c.fn === "resize")).toEqual([{ fn: "resize", width: 1024, height: 768 }]);
   });
+
+  it("asks again when the server goes back to another size, or when the user asks to fit", async () => {
+    const { controller, clock, calls } = setup();
+    controller.handleEvent({ type: "resize", w: 800, h: 600 });
+    controller.requestResize(1024, 768);
+    clock.advance(500);
+    controller.handleEvent({ type: "resize", w: 1024, h: 768 });
+    // The server returns to its first size on its own.
+    controller.handleEvent({ type: "resize", w: 800, h: 600 });
+    controller.requestResize(1024, 768);
+    clock.advance(500);
+    controller.handleEvent({ type: "resize", w: 1024, h: 768 });
+    controller.fit(1024, 768);
+    clock.advance(500);
+    controller.fit(1280, 720);
+    clock.advance(500);
+    await flushPromises();
+    expect(calls.filter((c) => c.fn === "resize")).toEqual([
+      { fn: "resize", width: 1024, height: 768 },
+      { fn: "resize", width: 1024, height: 768 },
+      { fn: "resize", width: 1280, height: 720 },
+    ]);
+  });
 });
 
 describe("credential prompt", () => {

@@ -101,6 +101,8 @@
   );
 
   const box = $derived(fitToArea(view.remote, areaSize));
+  /** Changes only with the size itself, not with every other change of `view`. */
+  const remoteSize = $derived(`${view.remote.w}x${view.remote.h}`);
 
   // What the session toolbar shows. The lock text never claims more than the backend said: RDP
   // negotiates Kerberos or NTLM, so "NLA · Kerberos or NTLM" unless it fell back to NTLM.
@@ -132,6 +134,18 @@
       },
       send: () => controller?.input.ctrlAltDel(),
     },
+    // VNC cannot ask the server for a size: the view only scales.
+    fit:
+      session.kind === "rdp"
+        ? {
+            // A connection with a fixed size keeps it (the backend ignores the request).
+            get enabled() {
+              const o = connection?.options;
+              return view.phase === "live" && !(o?.type === "rdp" && o.width !== null && o.height !== null);
+            },
+            run: () => controller?.fit(areaSize.w, areaSize.h),
+          }
+        : null,
     web: null,
     focus: () => canvas?.focus(),
   };
@@ -236,8 +250,10 @@
   });
 
   // The remote desktop follows the size of the tab area (the backend ignores it when the
-  // connection has a fixed size or the server cannot resize; the view scales instead).
+  // connection has a fixed size or the server cannot resize; the view scales instead). A size the
+  // server picks on its own is corrected too.
   $effect(() => {
+    void remoteSize;
     if (session.shouldShow) controller?.requestResize(areaSize.w, areaSize.h);
   });
 

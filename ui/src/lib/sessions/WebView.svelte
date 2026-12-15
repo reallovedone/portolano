@@ -146,6 +146,7 @@
     security: null,
     connection: null,
     ctrlAltDel: null,
+    fit: null,
     web: {
       fields,
       back: () => void navigate({ type: "back" }),

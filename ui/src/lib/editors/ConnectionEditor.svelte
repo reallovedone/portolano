@@ -68,6 +68,26 @@
   let busy = $state(false);
   let form: HTMLFormElement | undefined = $state();
 
+  // RDP desktop size: fit the window, a common size, or typed by hand.
+  const SIZE_PRESETS = ["1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440"];
+  const sizeOptions = [
+    { value: "fit", label: t("editor.rdp.sizeFit") },
+    ...SIZE_PRESETS.map((size) => ({ value: size, label: size.replace("x", " × ") })),
+    { value: "custom", label: t("editor.rdp.sizeCustom") },
+  ];
+  let customSize = $state(false);
+  const sizeChoice = $derived.by(() => {
+    const size = `${draft.width.trim()}x${draft.height.trim()}`;
+    if (customSize) return "custom";
+    if (size === "x") return "fit";
+    return SIZE_PRESETS.includes(size) ? size : "custom";
+  });
+  function chooseSize(choice: string): void {
+    customSize = choice === "custom";
+    if (choice === "fit") [draft.width, draft.height] = ["", ""];
+    else if (!customSize) [draft.width, draft.height] = choice.split("x");
+  }
+
   // RDP sections. Sign-in and Security start closed unless they hold a non-default value, so
   // nothing that matters is hidden; a validation error opens the section that owns the field.
   let displayOpen = $state(true);
@@ -315,26 +335,29 @@
 
     {#if draft.kind === "rdp"}
       <FormSection title={t("editor.section.display")} grouped collapsible bind:open={displayOpen}>
-        <FormRow label={t("editor.rdp.resolution")} hint={t("editor.rdp.sizeHint")}>
-          <div class="pair">
-            <TextField
-              id="{uid}-width"
-              aria-label={t("editor.rdp.width")}
-              placeholder={t("editor.rdp.width")}
-              inputmode="numeric"
-              bind:value={draft.width}
-              error={errorText("width")}
-            />
-            <span class="times" aria-hidden="true">×</span>
-            <TextField
-              id="{uid}-height"
-              aria-label={t("editor.rdp.height")}
-              placeholder={t("editor.rdp.height")}
-              inputmode="numeric"
-              bind:value={draft.height}
-              error={errorText("height")}
-            />
-          </div>
+        <FormRow label={t("editor.rdp.resolution")} for="{uid}-size" hint={t("editor.rdp.sizeHint")}>
+          <Select id="{uid}-size" options={sizeOptions} bind:value={() => sizeChoice, chooseSize} />
+          {#if sizeChoice !== "fit"}
+            <div class="pair">
+              <TextField
+                id="{uid}-width"
+                aria-label={t("editor.rdp.width")}
+                placeholder={t("editor.rdp.width")}
+                inputmode="numeric"
+                bind:value={draft.width}
+                error={errorText("width")}
+              />
+              <span class="times" aria-hidden="true">×</span>
+              <TextField
+                id="{uid}-height"
+                aria-label={t("editor.rdp.height")}
+                placeholder={t("editor.rdp.height")}
+                inputmode="numeric"
+                bind:value={draft.height}
+                error={errorText("height")}
+              />
+            </div>
+          {/if}
         </FormRow>
       </FormSection>
 
@@ -437,6 +460,7 @@
 
   .pair {
     display: flex;
+    margin-block-start: var(--space-2);
     align-items: flex-start;
     gap: var(--space-2);
   }
