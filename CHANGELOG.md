@@ -7,6 +7,17 @@ attention when you upgrade.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-15
+
+### ✨ Added
+
+- Remote desktop (RDP): a *Fit resolution to window* button in the session bar fits the remote screen to the tab without reconnecting.
+- Remote desktop (RDP): the *Resolution* setting offers common sizes (1280 × 720 up to 2560 × 1440) next to *Fit to window* and *Custom*.
+
+### 🐛 Fixed
+
+- Remote desktop (RDP): when the server changes the screen size by itself (for example after you come back from another tab), Portolano fits it to the tab again instead of leaving it scaled.
+
 ## [0.5.2] - 2026-12-14
 
 ### ✨ Added
@@ -166,7 +177,8 @@ First public release.
 - Light and dark themes that follow the system.
 - Apple silicon and Intel Macs, and Windows 10/11 (64-bit).
 
-[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/reallovedone/portolano/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/reallovedone/portolano/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/reallovedone/portolano/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/reallovedone/portolano/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/reallovedone/portolano/compare/v0.4.1...v0.5.0

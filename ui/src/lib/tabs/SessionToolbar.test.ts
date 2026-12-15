@@ -112,11 +112,16 @@ describe("buttons per kind", () => {
       "Duplicate tab",
       "Close tab",
       "Send Ctrl+Alt+Del",
+      "Fit resolution to window",
     ]);
+    const fit = (): HTMLButtonElement =>
+      within(bar()).getByRole("button", { name: "Fit resolution to window" });
     expect(send().disabled).toBe(true);
+    expect(fit().disabled).toBe(true);
     feeds[0]?.(security(true, "negotiate"));
     feeds[0]?.({ type: "resize", w: 1280, h: 720 });
     await waitFor(() => expect(send().disabled).toBe(false));
+    expect(fit().disabled).toBe(false);
     const info = within(bar()).getByTestId("session-info");
     expect(info.textContent).toContain("fs01.lab.example:3389");
     expect(info.textContent).toContain("1280×720");

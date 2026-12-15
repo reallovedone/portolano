@@ -46,6 +46,8 @@ export interface SessionToolbarModel {
   readonly connection: "connected" | "disconnected" | null;
   /** RDP and VNC. `enabled` is false until the session is connected. */
   readonly ctrlAltDel: { readonly enabled: boolean; send(): void } | null;
+  /** RDP only: fits the remote desktop to the tab without reconnecting. */
+  readonly fit: { readonly enabled: boolean; run(): void } | null;
   readonly web: WebToolbarControls | null;
   /** Gives the keyboard back to the session view. */
   focus(): void;

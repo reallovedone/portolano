@@ -122,6 +122,13 @@
             {/if}
             {#if full && remoteDesktop}
               {@render control("keyboard", t("toolbar.ctrlAltDel"), sendCtrlAltDel, !model?.ctrlAltDel?.enabled)}
+              {#if model?.fit}
+                {@const fit = model.fit}
+                {@render control("maximize", t("toolbar.fit"), () => {
+                  fit.run();
+                  model?.focus();
+                }, !fit.enabled)}
+              {/if}
             {/if}
             {#if web}
               {#if full}<span class="sep" aria-hidden="true"></span>{/if}

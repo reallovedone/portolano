@@ -84,6 +84,7 @@
       return null;
     },
     ctrlAltDel: null,
+    fit: null,
     web: null,
     focus: () => term?.focus(),
   };

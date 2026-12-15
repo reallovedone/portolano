@@ -34,6 +34,7 @@ import Keyboard from "@lucide/svelte/icons/keyboard";
 import Link from "@lucide/svelte/icons/link";
 import Lock from "@lucide/svelte/icons/lock";
 import LockOpen from "@lucide/svelte/icons/lock-open";
+import Maximize from "@lucide/svelte/icons/maximize";
 import Minus from "@lucide/svelte/icons/minus";
 import Monitor from "@lucide/svelte/icons/monitor";
 import PanelLeft from "@lucide/svelte/icons/panel-left";
@@ -90,6 +91,7 @@ export const ICONS = {
   link: Link,
   lock: Lock,
   "lock-open": LockOpen,
+  maximize: Maximize,
   minus: Minus,
   monitor: Monitor,
   more: Ellipsis,

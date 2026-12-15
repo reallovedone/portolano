@@ -146,6 +146,15 @@ export class FbController {
         // The bitmap is cleared by the size change: drop what was queued for the old size.
         this.renderer.discard();
         this.#o.setCanvasSize(event.w, event.h);
+        // The server picked a size of its own (some go back to the first one after the tab was
+        // hidden): the size of the tab may be asked for again.
+        if (
+          this.#lastRequested &&
+          (event.w !== this.#lastRequested.w || event.h !== this.#lastRequested.h) &&
+          (event.w !== this.#state.remote.w || event.h !== this.#state.remote.h)
+        ) {
+          this.#lastRequested = null;
+        }
         this.#patch({
           remote: { w: event.w, h: event.h },
           phase: "live",
@@ -238,6 +247,12 @@ export class FbController {
       this.#lastRequested = { w, h };
       this.#o.api.resize(w, h).catch((e: unknown) => this.#o.onError("fb_resize", e));
     }, this.#o.resizeDebounceMs ?? 300);
+  }
+
+  /** The user asked to fit the desktop to the tab: ask again even if that size was asked before. */
+  fit(width: number, height: number): void {
+    this.#lastRequested = null;
+    this.requestResize(width, height);
   }
 
   /** The user answered the prompt for an unknown certificate. (A changed certificate has
